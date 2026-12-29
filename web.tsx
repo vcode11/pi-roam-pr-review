@@ -1,9 +1,9 @@
-// The review on the page: the pull request's title and pinned commits, and its files with the hidden ones apart.
-import { Stack, Text } from "@earendil-works/elanor-react";
+// The plugin's page facet: the review kind's view (the session's side tab and the full view) and its words.
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CodeIcon, type ThingViewProps, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CodeIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { ReviewKind, ReviewView } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { ReviewScreen } from "./review-view.tsx";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, ReviewKind, {
@@ -21,33 +21,3 @@ export default defineFacet((_host, self) => {
 	});
 	self.contribute(Translations, messages.translations);
 });
-
-function ReviewScreen({ held }: ThingViewProps<typeof ReviewKind, ["pr", "files", "ready"]>) {
-	const { pr, files, ready } = held.data;
-	const { t } = useMessages(messages);
-	const shown = files.filter((f) => f.hidden === undefined);
-	const hidden = files.filter((f) => f.hidden !== undefined);
-	return (
-		<Stack gap="small">
-			<Text>
-				{pr.repo}#{pr.number} {pr.title}
-			</Text>
-			<Text>
-				{pr.baseRef} → {pr.headRef} · {pr.headSha.slice(0, 10)}
-			</Text>
-			{!ready && <Text>{t("loading")}</Text>}
-			<Text>{t("files", shown.length)}</Text>
-			{shown.map((f) => (
-				<Text key={f.path}>
-					{f.path} +{f.additions} −{f.deletions}
-				</Text>
-			))}
-			<Text>{t("hiddenFiles", hidden.length)}</Text>
-			{hidden.map((f) => (
-				<Text key={f.path}>
-					{f.path} · {t("hiddenReason", f.hidden ?? "")}
-				</Text>
-			))}
-		</Stack>
-	);
-}

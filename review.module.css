@@ -1,0 +1,480 @@
+/*
+ * A review's view: one scroll with the pull request's head, the files (each a card with a sticky head over its diff),
+ * and the hidden files. Code in the code typeface; added and removed lines on the positive and negative fills, changed
+ * words on the stronger ones. Elanor's tokens only, so light and dark follow the page.
+ */
+
+.screen {
+	container: review / inline-size;
+	block-size: 100%;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: var(--semantic-dimension-space-padding-medium);
+	color: var(--semantic-color-text-primary);
+}
+
+.head {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block-end: var(--semantic-dimension-space-padding-medium);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.title {
+	font: var(--semantic-typography-ui-lead);
+	overflow-wrap: anywhere;
+}
+
+.number {
+	color: var(--semantic-color-text-secondary);
+	font-weight: normal;
+}
+
+.github {
+	display: inline-flex;
+	vertical-align: -0.15em;
+	margin-inline-start: 0.5ch;
+	color: var(--semantic-color-text-secondary);
+}
+
+.github:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.repo {
+	color: var(--semantic-color-text-primary);
+}
+
+.draft {
+	padding: 0 var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.refs {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.5ch;
+	min-inline-size: 0;
+}
+
+.ref {
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.sha {
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.arrow {
+	color: var(--semantic-color-text-secondary);
+}
+
+.toolLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-block-start: var(--semantic-dimension-space-padding-x-small);
+}
+
+.summary {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.added {
+	color: var(--semantic-color-text-positive);
+}
+
+.removed {
+	color: var(--semantic-color-text-negative);
+}
+
+.quiet,
+.note {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.files {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+/* A file: a card whose head stays at the top of the scroll while its diff passes under it. */
+.file {
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+}
+
+.fileHead {
+	position: sticky;
+	inset-block-start: calc(-1 * var(--semantic-dimension-space-padding-medium));
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	padding-inline-start: var(--semantic-dimension-space-padding-xx-small);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-start-start-radius: var(--semantic-dimension-radius-medium);
+	border-start-end-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-code-secondary);
+}
+
+.file:has(> .fileHead:only-child) .fileHead,
+.file:has(> .note) .fileHead {
+	border-end-start-radius: var(--semantic-dimension-radius-medium);
+	border-end-end-radius: var(--semantic-dimension-radius-medium);
+}
+
+.file:has(> .fileHead:only-child) .fileHead {
+	border-block-end: none;
+}
+
+.chevron {
+	flex: none;
+}
+
+.status {
+	flex: none;
+	inline-size: 2ch;
+	color: var(--semantic-color-text-secondary);
+	text-align: center;
+	font-weight: 600;
+}
+
+.status[data-status="added"] {
+	color: var(--semantic-color-text-positive);
+}
+
+.status[data-status="deleted"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.status[data-status="renamed"],
+.status[data-status="copied"] {
+	color: var(--semantic-color-text-information);
+}
+
+/* A long path gives up its folder first: the file's name stays whole. */
+.path {
+	display: flex;
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	white-space: pre;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.folder {
+	flex: 0 1 auto;
+	min-inline-size: 1ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--semantic-color-text-secondary);
+}
+
+.name {
+	flex: 0 0 auto;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--semantic-color-text-primary);
+}
+
+.path > .arrow {
+	flex: none;
+}
+
+.counts {
+	display: inline-flex;
+	flex: none;
+	gap: 1ch;
+	font: var(--semantic-typography-code-secondary);
+}
+
+.fileBody {
+	min-inline-size: 0;
+	border-end-start-radius: var(--semantic-dimension-radius-medium);
+	border-end-end-radius: var(--semantic-dimension-radius-medium);
+	overflow: hidden;
+}
+
+.file > .note,
+.fileBody > .note,
+.cutNote {
+	display: block;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+}
+
+.cutNote {
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.placeholder {
+	font: var(--semantic-typography-code-secondary);
+	background: var(--semantic-color-background-canvas);
+}
+
+.largeLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+}
+
+/* The diff: the code typeface; long lines wrap inside the code column, so code never goes past the view. */
+.diff {
+	min-inline-size: 0;
+	tab-size: 4;
+	font: var(--semantic-typography-code-secondary);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.diff > span {
+	display: block;
+	inline-size: 100%;
+}
+
+.diff [data-code-block] {
+	display: block;
+}
+
+.row,
+.half {
+	--gutter: calc(var(--digits, 4) * 1ch + 2ch);
+	display: grid;
+	grid-template-columns: var(--gutter) var(--gutter) 2.5ch minmax(0, 1fr);
+	min-block-size: 1lh;
+	white-space: pre;
+}
+
+.half {
+	grid-template-columns: var(--gutter) 2.5ch minmax(0, 1fr);
+	overflow: hidden;
+}
+
+.pair {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.half + .half {
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+/* A long line wraps in its own column: its numbers stay on the first row, its fill and gutter run down every row. */
+.code {
+	min-inline-size: 0;
+	padding-inline-end: var(--semantic-dimension-space-padding-small);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.row[data-change="add"],
+.half[data-change="add"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+}
+
+.row[data-change="remove"],
+.half[data-change="remove"] {
+	background: var(--semantic-color-background-fill-secondary-negative);
+}
+
+.half[data-change="empty"] {
+	background: repeating-linear-gradient(
+		-45deg,
+		transparent 0 6px,
+		var(--semantic-color-background-fill-secondary) 6px 7px
+	);
+}
+
+.number {
+	padding-inline: 1ch;
+	color: var(--semantic-color-text-secondary);
+	text-align: end;
+	opacity: 0.75;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.row[data-change="same"] .number,
+.half[data-change="same"] .number {
+	opacity: 0.55;
+}
+
+.sign {
+	color: var(--semantic-color-text-secondary);
+	text-align: center;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.row[data-change="add"] .sign,
+.half[data-change="add"] .sign {
+	color: var(--semantic-color-text-positive);
+}
+
+.row[data-change="remove"] .sign,
+.half[data-change="remove"] .sign {
+	color: var(--semantic-color-text-negative);
+}
+
+.word {
+	border-radius: 2px;
+	color: inherit;
+	background: transparent;
+}
+
+.row[data-change="add"] .word,
+.half[data-change="add"] .word {
+	background: color-mix(in srgb, var(--semantic-color-text-positive) 26%, transparent);
+}
+
+.row[data-change="remove"] .word,
+.half[data-change="remove"] .word {
+	background: color-mix(in srgb, var(--semantic-color-text-negative) 26%, transparent);
+}
+
+.noNewline::after {
+	padding-inline-start: 1ch;
+	color: var(--semantic-color-text-negative);
+	content: "⏎̸";
+}
+
+.hunk {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 2ch;
+	min-block-size: 1lh;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	padding-inline-start: 1ch;
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.hunk:not(:first-child) {
+	margin-block-start: 0;
+}
+
+.hunkSection {
+	color: var(--semantic-color-text-primary);
+	opacity: 0.8;
+}
+
+/* The hidden files: a quiet list after the diffs, each row opening its file's diff under it. */
+.hidden {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.hiddenTitle {
+	font: var(--semantic-typography-ui-label);
+}
+
+.hiddenList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.hiddenList > li {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.hiddenRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding: 0 var(--semantic-dimension-space-padding-small);
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-code-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.hiddenRow:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.hiddenRow > svg {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+}
+
+.reason {
+	flex: none;
+	padding: 0 var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+@container review (inline-size < 30rem) {
+	.diff {
+		tab-size: 2;
+	}
+
+	.row {
+		--gutter: calc(var(--digits, 4) * 1ch + 1ch);
+		grid-template-columns: var(--gutter) var(--gutter) 2ch minmax(0, 1fr);
+	}
+
+	.number {
+		padding-inline: 0.5ch;
+	}
+
+	.counts {
+		gap: 0.5ch;
+	}
+}
+
+@media (width < 48rem) {
+	.hiddenRow,
+	.fileHead {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}

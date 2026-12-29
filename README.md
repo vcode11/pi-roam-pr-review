@@ -12,7 +12,7 @@ The agent tools are in `pr__reviews__review`:
 - `files({ review })`: read the stored file list and hidden reasons.
 - `patch({ review, path })`: read one stored patch, including hidden files.
 
-After `open`, call `pi__things__workspace__open({ thing: review })` to show the review beside chat. The current view shows file names and counts. The diff view, walkthrough, marks, configuration and comments are later build steps.
+After `open`, call `pi__things__workspace__open({ thing: review })` to show the review beside chat. The view shows the PR's head, every shown file's diff (syntax colored with Pi's code colors, changed words marked, unified or split, long lines wrapped), and the hidden files with their reason; each hidden file opens its diff on click. Files with more than 1,000 changed lines start collapsed. The walkthrough, marks, configuration and comments are later build steps.
 
 A checkout matches when any of its remotes is the PR's repository on GitHub (for a fork, usually `upstream`). The plugin fetches missing commits from that remote by commit or full ref and reads the merge-base-to-head diff. It does not check out a branch or change working files. Git runs without the system configuration, prompts, filters, external diff programs or user diff settings that change the output. Elsewhere, the plugin uses GitHub's files API. It checks the PR's commits again after reading the files and refuses a changed PR.
 

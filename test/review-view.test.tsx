@@ -1,23 +1,42 @@
+// The review's view on page stand-ins: a hidden file opens its diff in place, lines carry their numbers on each side
+// across hunks, changed words are marked, and split pairs a removed line beside the added one that replaced it.
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
+import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
+import { waitFor } from "@testing-library/dom";
 import { type PullRequestRecord, type ReviewFileRecord, ReviewKind, ReviewView } from "../contract.ts";
 import reviewWeb from "../web.tsx";
 
-it("shows hidden files with their reason instead of including them in the core file count", async () => {
+const PATCH = `diff --git a/x_test.go b/x_test.go
+--- a/x_test.go
++++ b/x_test.go
+@@ -3,4 +3,5 @@ func a() {
+ 	one
+-	two := 2
++	two := 3
++	three
+ 	four
+@@ -40,2 +41,2 @@ func b() {
+-	old
++	new
+`;
+
+let page: PageStandIns;
+
+beforeEach(async () => {
 	const pi = ids.workspace("pi");
 	const review = ids.thing("review", ReviewKind);
 	const pr = standInValue<PullRequestRecord>({
 		repo: "o/r",
 		number: 7,
-		title: "Fix",
+		title: "Fix the thing",
 		url: "https://github.com/o/r/pull/7",
 		author: "ann",
 		body: "",
-		draft: false,
+		draft: true,
 		baseRef: "main",
 		headRef: "fix",
 		baseSha: "a".repeat(40),
@@ -26,11 +45,11 @@ it("shows hidden files with their reason instead of including them in the core f
 	});
 	const files = standInValue<ReviewFileRecord[]>([
 		{ path: "x.go", status: "modified", additions: 1, deletions: 1, binary: false },
-		{ path: "x_test.go", status: "modified", additions: 1, deletions: 0, binary: false, hidden: "test" },
+		{ path: "x_test.go", status: "modified", additions: 3, deletions: 2, binary: false, hidden: "test" },
 	]);
 	const ready = standInValue(true);
 	const source = standInValue<"git" | "github">("git");
-	const page = await pageStandIns(
+	page = await pageStandIns(
 		{
 			tree: {
 				workspace: pi,
@@ -44,7 +63,7 @@ it("shows hidden files with their reason instead of including them in the core f
 					files: () => files.watch(self),
 					ready: () => ready.watch(self),
 					source: () => source.watch(self),
-					patch: async () => ({ text: "", cut: false }),
+					patch: async () => ({ text: PATCH, cut: false }),
 					addPatches: async () => null,
 					markReady: async () => null,
 				})),
@@ -55,16 +74,42 @@ it("shows hidden files with their reason instead of including them in the core f
 		},
 		context,
 	);
-	try {
-		function Page() {
-			return <PageView current page={usePageView()} />;
-		}
-		page.render(<Page />);
-		await page.screen.findByText("x_test.go · test");
-		assert.ok(page.screen.getByText("1 file"));
-		assert.ok(page.screen.getByText("1 hidden file"));
-		assert.ok(page.screen.getByText("x.go +1 −1"));
-	} finally {
-		await page.close(context);
+	function Page() {
+		return <PageView current page={usePageView()} />;
 	}
+	page.render(<Page />);
+});
+
+afterEach(() => page.close(context));
+
+it("opens a hidden file's diff in place, numbered on each side across hunks, with the changed words marked", async () => {
+	const row = await page.screen.findByRole("button", { name: /x_test\.go/ });
+	assert.match(row.textContent ?? "", /test/);
+	assert.ok(page.screen.getByText("1 file"));
+	await page.user.click(row);
+	const section = await waitFor(() => {
+		const found = document.querySelector('[data-review-path="x_test.go"]');
+		assert.ok(found?.querySelector('[data-line-new="41"]'));
+		return found!;
+	});
+	const kept = section.querySelector('[data-line-old="5"]')!;
+	assert.equal(kept.getAttribute("data-line-new"), "6");
+	assert.equal(section.querySelector('[data-line-old="40"]')?.getAttribute("data-change"), "remove");
+	assert.deepEqual(
+		[...section.querySelectorAll("mark")].map((mark) => mark.textContent),
+		["2", "3"],
+	);
+});
+
+it("pairs each removed line beside the added line that replaced it in split", async () => {
+	await page.user.click(await page.screen.findByRole("button", { name: /x_test\.go/ }));
+	await waitFor(() => assert.ok(document.querySelector('[data-review-path="x_test.go"] [data-line-new="41"]')));
+	await page.user.click(document.querySelector('[data-review-layout="split"]')!);
+	await waitFor(() => {
+		const left = document.querySelector('[data-review-path="x_test.go"] [data-side="old"][data-line-old="4"]');
+		assert.ok(left);
+		assert.equal(left.nextElementSibling?.getAttribute("data-line-new"), "4");
+		const lone = document.querySelector('[data-review-path="x_test.go"] [data-line-new="5"]');
+		assert.equal(lone?.previousElementSibling?.getAttribute("data-change"), "empty");
+	});
 });
