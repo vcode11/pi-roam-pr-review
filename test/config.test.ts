@@ -167,3 +167,15 @@ it("hides and keeps files by the user's and the repository's rules when a review
 		await k.close();
 	}
 });
+
+it("keeps the one-stop-per-turn rules and some questions when the user's guide replaces the default", () => {
+	const record = resolveSettings(
+		{ level: {}, guide: { path: "~/g.md", text: "# Mine\n" }, notes: [] },
+		undefined,
+		HEAD,
+	).record(10);
+	assert.equal(record.walkthrough.questions, "some");
+	assert.match(record.guide, /^# Mine\n/);
+	assert.match(record.guide, /Never explain more than one stop in a message\./);
+	assert.match(record.guide, /browsing/);
+});

@@ -21,7 +21,7 @@ export type WalkthroughSettings = {
 
 export const DEFAULT_WALKTHROUGH: WalkthroughSettings = {
 	stops: { min: 5, max: 7 },
-	questions: "off",
+	questions: "some",
 	subagentLines: 300,
 };
 
