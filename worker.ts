@@ -63,7 +63,7 @@ const INSTRUCTIONS = [
 	"tests, lockfiles, generated files and assets are hidden by default and listed with their reason.",
 	`Open one with open({ pr }) (a URL, owner/repo#n, or a number in your folder's repository; \`folder\`: read from a checkout elsewhere on your machine), then show it with ${OPEN}({ thing: review }).`,
 	"Read the files with files and one patch with patch; read code outside the diff at the head commit with git.",
-	"Walk the person through it: write the stops with tour, then go to each stop and explain it in chat; highlight marks code without moving their view; note keeps a finding or a Mermaid diagram under lines.",
+	"After open, give a short overview in chat and ask whether the person wants the tour. Tour: write all stops with tour, then one stop per turn: go to it, explain only it, wait for the person to say next in chat. highlight marks code without moving their view; note keeps a finding or a Mermaid diagram under lines.",
 	"Follow the guide and settings in open's answer (guide answers them again): they say how to plan the stops, whether a reviewer subagent writes them, and how to explain.",
 	"People's comments come as one message when they send them: answer each with reply in its thread, resolve what is settled; comments lists the threads.",
 	"Your prompt shows where each person is in each review (file, visible lines, selection, stop) before every request.",

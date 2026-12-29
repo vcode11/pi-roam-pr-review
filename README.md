@@ -32,7 +32,7 @@ The default filter hides tests, lockfiles, generated files, binary files and ass
 
 Three levels. The nearest level wins:
 
-1. The plugin's defaults: the default review guide (`guide.ts`), the default filter, 5 to 7 stops, no questions from the agent, and a reviewer subagent above 300 changed lines.
+1. The plugin's defaults: the default review guide (`guide.ts`), the default filter, 5 to 7 stops, a check question at some stops, and a reviewer subagent above 300 changed lines.
 2. Your file `pr.reviews.json` in the Pi's config folder (`~/.config/pi/server/default/` for the default Pi). Pi reads it live, with comments and trailing commas. Each field is checked alone: a bad or unknown field is skipped and reported (`pi-roam config check`, and the review's notes), and the other fields apply.
 3. The repository, read at the PR's merge base (never the PR's head, so a PR's author can't choose the guide or rules its own review follows): `.pi/review.md` is added after your guide, and `.pi/review.json` adds filter rules (`{ "filter": { "hide": [], "keep": [], "tests": "show" } }`; other fields are ignored there). Files under `.pi/` and `.gitattributes` are never hidden, and a PR that changes them says so in the review's notes.
 
@@ -42,7 +42,7 @@ Three levels. The nearest level wins:
 | `filter.hide`, `filter.keep` | Glob patterns (gitignore rules). Keep wins over hide and over the default filter. The repository's patterns are added to yours. |
 | `filter.tests` | `"hide"` (default) or `"show"`. |
 | `walkthrough.stops` | `[min, max]` stops. |
-| `walkthrough.questions` | `"off"` (default): the agent only answers. `"some"`: a question at a few stops; the person asks most. `"every"`: one question per stop. |
+| `walkthrough.questions` | `"off"`: the agent only answers. `"some"` (default): a check question at a few stops; the person asks most. `"every"`: one question per stop. |
 | `walkthrough.subagentLines` | Above this many changed lines in the shown files, a reviewer subagent reads the diff and writes the stops; the main agent walks. Default 300. |
 
 A review keeps the settings it was opened with. The agent gets them in `open`'s answer (`settings`: the effective guide, which ends with the review's settings, the rules, the changed lines, where each part came from, and problems), and again from `guide({ review })`. Every guide ends with a settings section that the plugin writes from your values, so the stop count, the questions and the subagent rule hold with any guide.
