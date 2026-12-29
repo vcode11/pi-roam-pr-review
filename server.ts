@@ -23,6 +23,9 @@ import {
 	type FocusRecord,
 	FocusSchema,
 	type HighlightRecord,
+	MARKS_PER_PERSON,
+	type MarkRecord,
+	MarkSchema,
 	NOTES_MAX,
 	NoteSchema,
 	PullRequestSchema,
@@ -88,6 +91,7 @@ const Settings = reviewsPlugin.thingValue(ReviewKind, "settings", {
 	schema: SettingsSchema,
 	empty: DEFAULT_SETTINGS,
 });
+const Marks = reviewsPlugin.thingValue(ReviewKind, "marks", { version: 1, schema: arr(MarkSchema), empty: [] });
 
 /** What the review server may be given instead of the real thing (tests). */
 export type ReviewServerDeps = { readonly read?: ReadPullRequest; readonly user?: () => Promise<UserLevel> };
@@ -105,7 +109,7 @@ export function serveReviews(
 ): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings],
+		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings, Marks],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
 			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
@@ -116,6 +120,13 @@ export function serveReviews(
 			const focus = Focus.at(self, thing);
 			const notes = Notes.at(self, thing);
 			const settings = Settings.at(self, thing);
+			const marks = Marks.at(self, thing);
+			const personOf = (ctx: Ctx<PiRoamPrincipal>) => {
+				const principal = ctx.principal;
+				if (principal?.kind !== "person") throw invalid("args", "Only a person marks code.");
+				const name = "name" in principal && typeof principal.name === "string" ? principal.name : "";
+				return { key: callerKey, name: name.slice(0, 200) };
+			};
 			const pr = Pr.at(self, thing);
 			const files = Files.at(self, thing);
 			const source = Source.at(self, thing);
@@ -171,6 +182,44 @@ export function serveReviews(
 				notes: () => notes.value,
 				people: () => views,
 				settings: () => settings.value,
+				marks: () => marks.value,
+				mark: async ({ selection }, ctx) => {
+					const { key, name } = personOf(ctx);
+					const index = await indexOf(selection.path, ctx);
+					const lines = {
+						path: selection.path,
+						side: selection.side,
+						line: selection.line,
+						endLine: selection.endLine,
+					};
+					// A selection may cross the gap between hunks: its ends must be lines of the diff.
+					const ends = [selection.line, selection.endLine].find((line) => !index[selection.side].has(line));
+					const problem =
+						selection.start !== undefined && selection.end !== undefined && selection.line === selection.endLine
+							? highlightProblem(index, { ...lines, start: selection.start, end: selection.end })
+							: ends === undefined
+								? selection.endLine < selection.line
+									? `endLine ${selection.endLine} is before line ${selection.line}.`
+									: undefined
+								: `${selection.path} has no line ${ends} on the ${selection.side} side in the diff.`;
+					if (problem !== undefined) throw invalid("args", problem);
+					const id = `m${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+					const mark: MarkRecord = { id, by: key, name, at: Date.now(), ...selection };
+					await marks.update((current) => {
+						const own = current.filter((each) => each.by === key);
+						const drop = own.length >= MARKS_PER_PERSON ? own[0]?.id : undefined;
+						return [...current.filter((each) => each.id !== drop), mark];
+					}, ctx);
+					return id;
+				},
+				unmark: async ({ id }, ctx) => {
+					const { key } = personOf(ctx);
+					const found = marks.value.value.find((each) => each.id === id);
+					if (found === undefined) throw invalid("args", `The review has no mark ${id}.`);
+					if (found.by !== key) throw invalid("args", "That mark is someone else's.");
+					await marks.update((current) => current.filter((each) => each.id !== id), ctx);
+					return null;
+				},
 				setTour: async ({ stops }, ctx) => {
 					for (const [index, stop] of stops.entries()) {
 						try {

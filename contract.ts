@@ -18,6 +18,7 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { defineMentionType } from "@earendil-works/pi-roam/v1/mentions";
 import { SettingsSchema } from "./config.ts";
 import { messages } from "./messages.ts";
 import { reviewsPlugin } from "./plugin.ts";
@@ -191,6 +192,42 @@ export type ViewRecord = Static<typeof ViewSchema>;
 export const PersonViewSchema = obj({ name: str({ max: 200 }), at: int({ min: 0 }), view: ViewSchema });
 export type PersonViewRecord = Static<typeof PersonViewSchema>;
 
+/** A person's mark: lines of one side, columns within one line, the text marked (bounded); `by` is the person's key. */
+export const MarkSchema = obj({
+	id: str({ min: 1, max: 40 }),
+	by: str({ max: 200 }),
+	name: str({ max: 200 }),
+	at: int({ min: 0 }),
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	endLine: int({ min: 1 }),
+	start: opt(int({ min: 0 })),
+	end: opt(int({ min: 0 })),
+	text: str({ max: 2000 }),
+});
+export type MarkRecord = Static<typeof MarkSchema>;
+
+/** At most this many marks per person in a review: a new one past it drops the oldest. */
+export const MARKS_PER_PERSON = 100;
+
+/** A selection in a review, as a mention names it for the agent: the review, the lines, the columns, the text. */
+export const SelectionSubject = obj({
+	review: str({ min: 1, max: 200 }),
+	workspace: str({ min: 1, max: 200 }),
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	endLine: int({ min: 1 }),
+	start: opt(int({ min: 0 })),
+	end: opt(int({ min: 0 })),
+	text: str({ max: 2000 }),
+});
+export type SelectionSubject = Static<typeof SelectionSubject>;
+
+/** A selection of a review mentioned in a message ("why is @x.go:52 here?"); the agent reads where and what. */
+export const SelectionMention = defineMentionType(reviewsPlugin.id("selection"), SelectionSubject);
+
 /** A review: the PR, its files, and whether every patch is stored. */
 export const ReviewKind = reviewsPlugin.thing("review", {
 	version: 1,
@@ -209,6 +246,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		notes: arr(NoteSchema),
 		people: map(PersonViewSchema),
 		settings: SettingsSchema,
+		marks: arr(MarkSchema),
 	},
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
@@ -239,6 +277,10 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		),
 		/** The calling person's live view, at most about once a second. */
 		here: method(obj({ view: ViewSchema })),
+		/** Marks the calling person's selection (answers the mark's id); a person only. */
+		mark: method(obj({ selection: SelectionSchema }), str()),
+		/** Removes the calling person's mark `id`. */
+		unmark: method(obj({ id: str({ min: 1, max: 40 }) })),
 	},
 	ticks: {
 		read: {
@@ -257,6 +299,9 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"people",
 				"here",
 				"settings",
+				"marks",
+				"mark",
+				"unmark",
 			],
 			atLeast: viewer,
 		},

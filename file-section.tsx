@@ -8,8 +8,8 @@ import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { ChevronRightIcon, codeLanguage, ExpandMoreIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HighlightRecord, NoteRecord, PatchRecord, ReviewFileRecord } from "./contract.ts";
-import { DiffBody } from "./diff-view.tsx";
+import type { NoteRecord, PatchRecord, ReviewFileRecord } from "./contract.ts";
+import { DiffBody, type ShownHighlight } from "./diff-view.tsx";
 import { readPatch } from "./lines.ts";
 import { messages } from "./messages.ts";
 import type { Layout, LineTarget } from "./page.ts";
@@ -44,7 +44,7 @@ export const FileSection = memo(function FileSection({
 	readonly target: SectionTarget | undefined;
 	/** Load at once, not when near the screen: a section the person opened. */
 	readonly eager?: boolean;
-	readonly highlights?: readonly HighlightRecord[];
+	readonly highlights?: readonly ShownHighlight[];
 	readonly notes?: readonly NoteRecord[];
 }) {
 	const { t } = useMessages(messages);
@@ -148,7 +148,7 @@ function Body({
 	notes,
 }: {
 	readonly file: ReviewFileRecord;
-	readonly highlights: readonly HighlightRecord[] | undefined;
+	readonly highlights: readonly ShownHighlight[] | undefined;
 	readonly notes: readonly NoteRecord[] | undefined;
 	readonly patch: Loaded & { readonly retry: () => void };
 	readonly parsed: ReturnType<typeof readPatch> | undefined;

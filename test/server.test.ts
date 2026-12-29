@@ -260,3 +260,35 @@ it("holds no PR head for a failed load, so a later review of the same head loads
 		assert.deepEqual(await ref.load!(ctx), { kind: "duplicate", of: second, notes: [] }),
 	);
 });
+
+it("keeps a person's marks as theirs: listed for the agent, removed only by them", async () => {
+	const ann = await k.person("Ann");
+	const bob = await k.person("Bob");
+	const review = await makeAs(ann, "o/r#7");
+	await k.role(k.pi, review, { kind: "person", person: bob.person }, "viewer");
+	let id = "";
+	await k.holding(ann, k.pi, review, async (ref, ctx) => {
+		await ref.load!(ctx);
+		await assert.rejects(
+			() =>
+				ref.mark!(
+					{ selection: { path: "x.go", side: "new", line: 11, endLine: 11, start: 0, end: 40, text: "x" } },
+					ctx,
+				),
+			/has 14 columns/,
+		);
+		id = await ref.mark!(
+			{ selection: { path: "x.go", side: "new", line: 11, endLine: 11, start: 0, end: 5, text: "retry" } },
+			ctx,
+		);
+		const section = String(await whereSection([{ thing: review, ref }] as never).render({} as never, context));
+		assert.match(section, /Marks \(newest first\): "Ann" "x\.go" new 11 cols 0-5 "retry"/);
+	});
+	await k.holding(bob, k.pi, review, async (ref, ctx) => {
+		await assert.rejects(() => ref.unmark!({ id }, ctx), /someone else's/);
+	});
+	await k.holding(ann, k.pi, review, async (ref, ctx) => {
+		await ref.unmark!({ id }, ctx);
+		assert.equal(ref.marks!.value.length, 0);
+	});
+});

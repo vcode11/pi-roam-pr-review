@@ -103,12 +103,20 @@ function visible(root: HTMLElement): Pick<ViewRecord, "path" | "side" | "from" |
 function selected(root: HTMLElement): { selection?: SelectionRecord } {
 	const selection = document.getSelection();
 	if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return {};
-	const range = selection.getRangeAt(0);
-	if (!root.contains(range.commonAncestorContainer)) return {};
+	const found = selectionOf(root, selection.getRangeAt(0), selection.toString());
+	return found === undefined ? {} : { selection: found };
+}
+
+/**
+ * `range` (its text `said`) inside `root` as lines of one side: columns and text within one line, counted in the line's
+ * code alone (`data-code`), so nothing drawn around it shifts them. None outside a diff's lines.
+ */
+export function selectionOf(root: HTMLElement, range: Range, said: string): SelectionRecord | undefined {
+	if (!root.contains(range.commonAncestorContainer)) return undefined;
 	const start = lineOf(elementOf(range.startContainer));
 	const end = lineOf(elementOf(range.endContainer)) ?? start;
-	if (start === undefined || end === undefined || start.path !== end.path) return {};
-	const text = selection.toString().slice(0, TEXT_MAX);
+	if (start === undefined || end === undefined || start.path !== end.path) return undefined;
+	const text = said.slice(0, TEXT_MAX);
 	const record: SelectionRecord = {
 		path: start.path,
 		side: start.side,
@@ -121,10 +129,10 @@ function selected(root: HTMLElement): { selection?: SelectionRecord } {
 		if (code?.contains(range.startContainer) && code.contains(range.endContainer)) {
 			const from = columnOf(code, range.startContainer, range.startOffset);
 			const to = columnOf(code, range.endContainer, range.endOffset);
-			return { selection: { ...record, start: from, end: to } };
+			return { ...record, start: from, end: to, text: code.textContent?.slice(from, to) ?? text };
 		}
 	}
-	return { selection: record };
+	return record;
 }
 
 function elementOf(node: Node): Element | null {

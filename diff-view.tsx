@@ -72,8 +72,8 @@ export const DiffBody = memo(function DiffBody({
 	readonly patch: Patch;
 	readonly language: string | undefined;
 	readonly layout: Layout;
-	/** This file's highlights, drawn on their columns. */
-	readonly highlights?: readonly HighlightRecord[];
+	/** This file's highlights (the agent's, then the person's marks), drawn on their columns. */
+	readonly highlights?: readonly ShownHighlight[];
 	/** This file's notes, drawn under their anchor's last line. */
 	readonly notes?: readonly NoteRecord[];
 }) {
@@ -82,7 +82,10 @@ export const DiffBody = memo(function DiffBody({
 		const found = new Map<string, Mark[]>();
 		for (const each of highlights) {
 			const key = `${each.side}:${each.line}`;
-			found.set(key, [...(found.get(key) ?? []), { start: each.start, end: each.end, tone: each.tone }]);
+			found.set(key, [
+				...(found.get(key) ?? []),
+				{ start: each.start, end: each.end, tone: each.tone, ...(each.id === undefined ? {} : { id: each.id }) },
+			]);
 		}
 		return found;
 	}, [highlights]);
@@ -152,7 +155,10 @@ export const DiffBody = memo(function DiffBody({
 	);
 });
 
-const NONE: readonly HighlightRecord[] = [];
+const NONE: readonly ShownHighlight[] = [];
+
+/** A highlight as the diff draws it: the agent's tones, or a person's mark (`person`, its `id`). */
+export type ShownHighlight = Omit<HighlightRecord, "tone"> & { readonly tone: string; readonly id?: string };
 const NO_NOTES: readonly NoteRecord[] = [];
 
 type MarksAt = ReadonlyMap<string, readonly Mark[]>;
@@ -220,6 +226,7 @@ function UnifiedLine({
 			<span aria-hidden="true" className={styles.sign}>
 				{SIGN[row.change]}
 			</span>
+			<ChangeWords change={row.change} labels={labels} />
 			<Code labels={labels} marks={marks} row={row} side={side} store={store} words={words} />
 		</div>
 	);
@@ -256,6 +263,7 @@ function SplitLine({
 				<span aria-hidden="true" className={styles.sign}>
 					{SIGN[row.change]}
 				</span>
+				<ChangeWords change={row.change} labels={labels} />
 				<Code
 					labels={labels}
 					marks={marksOf(marksAt, row, side)}
@@ -303,9 +311,6 @@ function Code({
 	const indent = useMemo(() => indentOf(row.text), [row.text]);
 	return (
 		<span className={styles.code} data-code="" style={indent}>
-			{row.change === "same" ? null : (
-				<span className={styles.screenReader}>{row.change === "add" ? labels.added : labels.removed}</span>
-			)}
 			{parts.map((part) => {
 				const style = part.color === undefined ? undefined : { color: part.color };
 				const space = part.word && part.text.trim() === "" ? "" : undefined;
@@ -314,6 +319,7 @@ function Code({
 						<mark
 							className={styles.highlight}
 							data-space={space}
+							data-mark={part.mark}
 							data-tone={part.tone}
 							data-word={part.word || undefined}
 							key={part.at}
@@ -335,6 +341,15 @@ function Code({
 			{row.noNewline ? <span className={styles.noNewline} title={labels.noNewline} /> : null}
 		</span>
 	);
+}
+
+/**
+ * What a screen reader says before a changed line: outside the line's code (`data-code`), so a selection's columns
+ * count the code alone; absolutely placed, so it takes no cell of the row's grid.
+ */
+function ChangeWords({ change, labels }: { readonly change: LineRow["change"]; readonly labels: Labels }) {
+	if (change === "same") return null;
+	return <span className={styles.screenReader}>{change === "add" ? labels.added : labels.removed}</span>;
 }
 
 /** A line's leading tabs and spaces, so a wrapped line's next rows hang under its own indent. */

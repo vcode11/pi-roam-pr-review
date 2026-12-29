@@ -9,6 +9,8 @@ import {
 	AnchorSchema,
 	FocusSchema,
 	HighlightSchema,
+	type MarkRecord,
+	MarkSchema,
 	type PersonViewRecord,
 	PersonViewSchema,
 	ReviewId,
@@ -145,6 +147,7 @@ function whereTool() {
 			people: arr(PersonViewSchema),
 			focus: FocusSchema,
 			stops: int(),
+			marks: arr(MarkSchema),
 		}),
 		replay: "safe",
 		execute: async ({ review }, _api, context) =>
@@ -160,6 +163,7 @@ function whereTool() {
 						),
 						focus: focus.stop === undefined ? focus : { ...focus, stop: focus.stop + 1 },
 						stops: ref.tour.value.length,
+						marks: ref.marks.value,
 					};
 				}, context),
 			),
@@ -168,6 +172,15 @@ function whereTool() {
 
 /** How many people a review's block names, the most recent first; `where` answers them all. */
 const PEOPLE_SHOWN = 5;
+
+/** How many marks a review's block lists; `where` answers them all. */
+const MARKS_SHOWN = 5;
+
+function markText(mark: MarkRecord): string {
+	const lines = mark.line === mark.endLine ? `${mark.line}` : `${mark.line}-${mark.endLine}`;
+	const columns = mark.start !== undefined && mark.end !== undefined ? ` cols ${mark.start}-${mark.end}` : "";
+	return `${quoted(mark.name || "Someone", 80)} ${quoted(mark.path, PATH_MAX)} ${mark.side} ${lines}${columns} ${quoted(mark.text, 80)}`;
+}
 
 /** A person who reported nothing for this long is left out of the prompt. */
 const STALE_MS = 30 * 60 * 1000;
@@ -204,6 +217,14 @@ export function whereSection(things: readonly HeldThing<typeof ReviewKind>[]): P
 					.sort((a, b) => b.at - a.at)
 					.slice(0, PEOPLE_SHOWN);
 				const lines = people.map((person) => personLine(person, stops));
+				const marks = [...read.marks.value].reverse();
+				if (marks.length > 0)
+					lines.push(
+						`Marks (newest first${marks.length > MARKS_SHOWN ? `, ${MARKS_SHOWN} of ${marks.length}` : ""}): ${marks
+							.slice(0, MARKS_SHOWN)
+							.map(markText)
+							.join("; ")}`,
+					);
 				if (focus.seq > 0)
 					lines.push(
 						`Your focus: ${focusText(focus.stop, focus.anchor, stops)}${highlightCount(focus.highlights.length)}`,

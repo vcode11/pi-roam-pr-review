@@ -248,7 +248,7 @@ function trimmedRange(text: string, [start, end]: readonly [number, number]): re
 export type Token = { readonly content: string; readonly color?: string | undefined };
 
 /** Columns of a line to mark in a tone (agent highlights, later the person's marks). */
-export type Mark = { readonly start: number; readonly end: number; readonly tone: string };
+export type Mark = { readonly start: number; readonly end: number; readonly tone: string; readonly id?: string };
 
 /** A run of a line's text with one color, inside a changed word or not, in a mark's tone or none; `at` is its start. */
 export type Piece = {
@@ -257,6 +257,8 @@ export type Piece = {
 	readonly color: string | undefined;
 	readonly word: boolean;
 	readonly tone: string | undefined;
+	/** The id of the mark whose tone shows, when it has one (a person's mark). */
+	readonly mark?: string | undefined;
 };
 
 /**
@@ -292,9 +294,16 @@ export function pieces(
 			token++;
 		}
 		const word = (words ?? []).some(([start, stop]) => start <= at && at < stop);
-		let tone: string | undefined;
-		for (const mark of marks) if (mark.start <= at && at < mark.end) tone = mark.tone;
-		out.push({ at, text: text.slice(at, end), color: source[token]?.color, word, tone });
+		let shown: Mark | undefined;
+		for (const mark of marks) if (mark.start <= at && at < mark.end) shown = mark;
+		out.push({
+			at,
+			text: text.slice(at, end),
+			color: source[token]?.color,
+			word,
+			tone: shown?.tone,
+			...(shown?.id === undefined ? {} : { mark: shown.id }),
+		});
 	}
 	return out;
 }

@@ -36,17 +36,20 @@ import {
 } from "react";
 import {
 	type HighlightRecord,
+	type MarkRecord,
 	type NoteRecord,
 	type ReviewFileRecord,
 	type ReviewId,
 	ReviewKind,
+	type SelectionRecord,
 	type StopRecord,
 	type ViewRecord,
 } from "./contract.ts";
+import type { ShownHighlight } from "./diff-view.tsx";
 import { FileSection, type LoadPatch, PathText, type SectionTarget } from "./file-section.tsx";
-import { useLiveView } from "./live-state.ts";
+import { selectionOf, useLiveView } from "./live-state.ts";
 import { messages } from "./messages.ts";
-import { DiffLayout, type Layout, LineRequest } from "./page.ts";
+import { AskRequest, DiffLayout, type Layout, LineRequest } from "./page.ts";
 import styles from "./review.module.css";
 
 /** Below this width (CSS pixels) the view draws unified whatever the person chose. */
@@ -55,7 +58,7 @@ const SPLIT_MIN_WIDTH = 760;
 /** What the view reads: whether the review is ready; the ready review holds the rest itself. */
 export type ReviewRead = ["status", "ready"];
 
-const READY_READ = ["pr", "files", "status", "tour", "focus", "notes"] as const;
+const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks"] as const;
 
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
@@ -89,7 +92,7 @@ function ReadyHold({ workspace, thing }: { readonly workspace: WorkspaceId; read
 		case "failed":
 			return <ErrorLine text={hold.error} />;
 		case "ready":
-			return <ReadyReview held={hold.held} thing={thing} />;
+			return <ReadyReview held={hold.held} thing={thing} workspace={workspace} />;
 	}
 }
 
@@ -173,11 +176,13 @@ const NO_READ = [] as const;
 function ReadyReview({
 	held,
 	thing,
+	workspace,
 }: {
 	readonly held: Held<(typeof ReviewKind)["contract"], typeof READY_READ>;
 	readonly thing: ReviewId;
+	readonly workspace: WorkspaceId;
 }) {
-	const { pr, files, tour, focus, notes, status } = held.data;
+	const { pr, files, tour, focus, notes, status, marks } = held.data;
 	const ready = true;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
@@ -206,7 +211,10 @@ function ReadyReview({
 	);
 	const highlights =
 		stop !== undefined && stop !== focus.stop ? (tour[stop]?.highlights ?? NO_HIGHLIGHTS) : focus.highlights;
-	const highlightsOf = useMemo(() => groupByPath(highlights, (each) => each.path), [highlights]);
+	const highlightsOf = useMemo(
+		() => groupByPath<ShownHighlight>([...highlights, ...marks.flatMap(markHighlights)], (each) => each.path),
+		[highlights, marks],
+	);
 	const notesOf = useMemo(() => groupByPath(notes, (each) => each.anchor.path), [notes]);
 	const here = held.can.read?.here;
 
@@ -217,10 +225,64 @@ function ReadyReview({
 		[here],
 	);
 	useLiveView(root, here === undefined ? undefined : report, stop);
-	useReviewKeys(root, (step) => {
-		const next = (stop ?? -1) + step;
-		if (next >= 0 && next < tour.length) goToStop(next);
+	const action = useAction(held);
+	const selection = useSelectionBar(root);
+	const [, setAsk] = usePageSlot(AskRequest);
+	const mark = held.can.read?.mark;
+	const unmark = held.can.read?.unmark;
+	const markSelection = useCallback(() => {
+		if (selection === undefined || mark === undefined) return;
+		void action.overlap((ctx) => mark({ selection: selection.record }, ctx));
+		document.getSelection()?.removeAllRanges();
+	}, [selection, mark, action]);
+	const askSelection = useCallback(() => {
+		if (selection === undefined) return;
+		const { record } = selection;
+		const lines = record.line === record.endLine ? `${record.line}` : `${record.line}-${record.endLine}`;
+		const name = record.path.slice(record.path.lastIndexOf("/") + 1);
+		setAsk({
+			seq: nextSeq(),
+			workspace,
+			subject: { review: thing, workspace, ...record },
+			label: `${name}:${lines}`,
+			taken: false,
+		});
+	}, [selection, setAsk, workspace, thing]);
+	const removeMarkAt = useCallback(() => {
+		if (unmark === undefined) return;
+		const at = selection?.record;
+		if (at === undefined) return;
+		const found = [...marks]
+			.reverse()
+			.find(
+				(each) =>
+					each.path === at.path && each.side === at.side && each.line <= at.endLine && each.endLine >= at.line,
+			);
+		if (found !== undefined) void action.overlap((ctx) => unmark({ id: found.id }, ctx));
+	}, [unmark, selection, marks, action]);
+	useReviewKeys(root, {
+		stop: (step) => {
+			const next = (stop ?? -1) + step;
+			if (next >= 0 && next < tour.length) goToStop(next);
+		},
+		mark: markSelection,
+		ask: askSelection,
+		unmark: removeMarkAt,
 	});
+	const removeMark = useEffectEvent((id: string) => {
+		if (unmark !== undefined) void action.overlap((ctx) => unmark({ id }, ctx));
+	});
+	// A click on a person's mark (no text being selected) removes it; the server refuses someone else's.
+	useEffect(() => {
+		const element = root.current;
+		if (element === null) return;
+		const onClick = (event: MouseEvent) => {
+			const id = (event.target as HTMLElement | null)?.closest("mark[data-mark]")?.getAttribute("data-mark");
+			if (id != null && document.getSelection()?.isCollapsed !== false) removeMark(id);
+		};
+		element.addEventListener("click", onClick);
+		return () => element.removeEventListener("click", onClick);
+	}, []);
 	const layout: Layout = wide ? chosen : "unified";
 	const shown = useMemo(() => files.filter((file) => file.hidden === undefined), [files]);
 	const hidden = useMemo(() => files.filter((file) => file.hidden !== undefined), [files]);
@@ -249,6 +311,13 @@ function ReadyReview({
 			ref={root}
 			tabIndex={-1}
 		>
+			{selection === undefined ? null : (
+				<SelectionBar
+					onAsk={askSelection}
+					onMark={mark === undefined ? undefined : markSelection}
+					rect={selection.rect}
+				/>
+			)}
 			<header className={styles.head}>
 				<Text className={styles.title}>
 					{pr.title}
@@ -372,7 +441,7 @@ function HiddenFiles({
 	targetOf,
 }: {
 	readonly files: readonly ReviewFileRecord[];
-	readonly highlightsOf: ReadonlyMap<string, readonly HighlightRecord[]>;
+	readonly highlightsOf: ReadonlyMap<string, readonly ShownHighlight[]>;
 	readonly notesOf: ReadonlyMap<string, readonly NoteRecord[]>;
 	readonly open: ReadonlySet<string>;
 	readonly onToggle: (path: string) => void;
@@ -511,10 +580,22 @@ function StopBar({
 
 /**
  * The review's keys while the focus is in it (never in a field): n / p the next or previous file, ] / [ the next or
- * previous hunk, . / , the next or previous walkthrough stop.
+ * previous hunk, . / , the next or previous walkthrough stop, m mark the selection, a ask about it, x remove a mark
+ * of the person's on the selected lines.
  */
-function useReviewKeys(root: RefObject<HTMLElement | null>, onStop: (step: 1 | -1) => void) {
-	const stop = useEffectEvent(onStop);
+function useReviewKeys(
+	root: RefObject<HTMLElement | null>,
+	handlers: {
+		readonly stop: (step: 1 | -1) => void;
+		readonly mark: () => void;
+		readonly ask: () => void;
+		readonly unmark: () => void;
+	},
+) {
+	const stop = useEffectEvent(handlers.stop);
+	const mark = useEffectEvent(handlers.mark);
+	const ask = useEffectEvent(handlers.ask);
+	const unmark = useEffectEvent(handlers.unmark);
 	useEffect(() => {
 		const element = root.current;
 		if (element === null) return;
@@ -529,6 +610,9 @@ function useReviewKeys(root: RefObject<HTMLElement | null>, onStop: (step: 1 | -
 				"[": () => jump(element, "[data-hunk]", -1),
 				".": () => stop(1),
 				",": () => stop(-1),
+				m: () => mark(),
+				a: () => ask(),
+				x: () => unmark(),
 			};
 			const move = moves[event.key];
 			if (move === undefined) return;
@@ -560,4 +644,83 @@ function stickyHeight(root: HTMLElement, selector: string): number {
 			? (root.querySelector("[data-review-path] > header")?.getBoundingClientRect().height ?? 0)
 			: 0;
 	return bar + fileHead;
+}
+
+/** A person's mark as highlights: its columns on one line, or every selected line whole. */
+function markHighlights(mark: MarkRecord): ShownHighlight[] {
+	const { path, side, id } = mark;
+	if (mark.start !== undefined && mark.end !== undefined && mark.line === mark.endLine)
+		return [
+			{
+				path,
+				side,
+				line: mark.line,
+				start: mark.start,
+				end: Math.max(mark.end, mark.start + 1),
+				tone: "person",
+				id,
+			},
+		];
+	const out: ShownHighlight[] = [];
+	for (let line = mark.line; line <= mark.endLine && out.length < 500; line++)
+		out.push({ path, side, line, start: 0, end: 1_000_000, tone: "person", id });
+	return out;
+}
+
+type BarSelection = { readonly record: SelectionRecord; readonly rect: { readonly x: number; readonly y: number } };
+
+/** The person's selection in the diff now and where it is on screen, for the bar over it; none without one. */
+function useSelectionBar(root: RefObject<HTMLElement | null>): BarSelection | undefined {
+	const [found, setFound] = useState<BarSelection>();
+	useEffect(() => {
+		let frame = 0;
+		const read = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				const element = root.current;
+				const selection = document.getSelection();
+				if (element === null || selection === null || selection.isCollapsed || selection.rangeCount === 0)
+					return setFound(undefined);
+				const range = selection.getRangeAt(0);
+				const record = selectionOf(element, range, selection.toString());
+				if (record === undefined) return setFound(undefined);
+				const box = range.getBoundingClientRect();
+				setFound({ record, rect: { x: box.left + box.width / 2, y: box.top } });
+			});
+		};
+		document.addEventListener("selectionchange", read);
+		root.current?.addEventListener("scroll", read, { passive: true });
+		const element = root.current;
+		return () => {
+			cancelAnimationFrame(frame);
+			document.removeEventListener("selectionchange", read);
+			element?.removeEventListener("scroll", read);
+		};
+	}, [root]);
+	return found;
+}
+
+/** The small bar over a selection: Ask (into the chat's composer) and Mark. */
+function SelectionBar({
+	rect,
+	onAsk,
+	onMark,
+}: {
+	readonly rect: { readonly x: number; readonly y: number };
+	readonly onAsk: () => void;
+	readonly onMark: (() => void) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	return (
+		<div className={styles.selectionBar} data-selection-bar="" style={{ left: rect.x, top: rect.y }}>
+			<Button hierarchy="tertiary" onClick={onAsk} onMouseDown={(event) => event.preventDefault()}>
+				{t("ask")}
+			</Button>
+			{onMark === undefined ? null : (
+				<Button hierarchy="tertiary" onClick={onMark} onMouseDown={(event) => event.preventDefault()}>
+					{t("mark")}
+				</Button>
+			)}
+		</div>
+	);
 }

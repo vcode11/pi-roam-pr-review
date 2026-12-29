@@ -3,6 +3,7 @@
 
 import { oneOf } from "@earendil-works/pi-roam/v1";
 import { plugin } from "@earendil-works/pi-roam/v1/web";
+import type { SelectionSubject } from "./contract.ts";
 
 /** The maker of the plugin's names on the page. */
 export const reviewsWeb = plugin("pr.reviews");
@@ -23,3 +24,15 @@ export type LineTarget = { readonly path: string; readonly side: "old" | "new"; 
 export const LineRequest = reviewsWeb.pageSlot<(LineTarget & { readonly seq: number }) | null>("line", {
 	initial: null,
 });
+
+/**
+ * An Ask from a review's selection: the composer of the review's session takes the mention once (`seq` it took is
+ * kept in `taken`), so a pane's button reaches the chat's composer.
+ */
+export const AskRequest = reviewsWeb.pageSlot<{
+	readonly seq: number;
+	readonly workspace: string;
+	readonly subject: SelectionSubject;
+	readonly label: string;
+	readonly taken: boolean;
+} | null>("ask", { initial: null });

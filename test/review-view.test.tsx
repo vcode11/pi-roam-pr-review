@@ -10,6 +10,7 @@ import { waitFor } from "@testing-library/dom";
 import { DEFAULT_SETTINGS } from "../config.ts";
 import {
 	type FocusRecord,
+	type MarkRecord,
 	type NoteRecord,
 	type PersonViewRecord,
 	type PullRequestRecord,
@@ -19,6 +20,7 @@ import {
 	type StatusRecord,
 	type StopRecord,
 } from "../contract.ts";
+import { selectionOf } from "../live-state.ts";
 import reviewWeb from "../web.tsx";
 
 const PATCH = `diff --git a/x_test.go b/x_test.go
@@ -69,6 +71,7 @@ beforeEach(async () => {
 	const ready = standInValue(true);
 	status = standInValue<StatusRecord>({ kind: "ready" });
 	const madeByYou = standInValue(true);
+	const marks = standInValue<MarkRecord[]>([]);
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -116,6 +119,9 @@ beforeEach(async () => {
 					patch: async () => ({ text: PATCH, cut: false }),
 					status: () => status.watch(self),
 					madeByYou: () => madeByYou.watch(self),
+					marks: () => marks.watch(self),
+					mark: async () => "m1",
+					unmark: async () => null,
 					load: async () => {
 						loads += 1;
 						return { kind: "ready" as const };
@@ -193,4 +199,37 @@ it("shows why a load failed, and Try again loads it once more", async () => {
 	await page.screen.findByText(/gh auth login/);
 	await page.user.click(page.screen.getByRole("button", { name: "Try again" }));
 	await waitFor(() => assert.equal(loads, 1));
+});
+
+it("counts a selection's columns in the line's code alone, not in the words a screen reader hears before it", async () => {
+	await page.screen.findByRole("button", { name: /x_test\.go/ });
+	goAgain();
+	const row = await waitFor(() => {
+		const found = document.querySelector('[data-review-path="x_test.go"] [data-line-new="4"]');
+		assert.ok(found?.querySelector("[data-code]"));
+		return found!;
+	});
+	assert.match(row.textContent ?? "", /added/);
+	const code = row.querySelector("[data-code]")!;
+	const text = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+	const nodes: Text[] = [];
+	for (let node = text.nextNode(); node !== null; node = text.nextNode()) nodes.push(node as Text);
+	// "\ttwo := 3": select "two".
+	const at = (offset: number) => {
+		let left = offset;
+		for (const node of nodes) {
+			if (left <= node.length) return [node, left] as const;
+			left -= node.length;
+		}
+		throw new Error("offset past the line");
+	};
+	const range = document.createRange();
+	range.setStart(...at(1));
+	range.setEnd(...at(4));
+	const root = document.querySelector("[data-review-screen]") as HTMLElement;
+	const selection = selectionOf(root, range, range.toString());
+	assert.deepEqual(
+		selection && [selection.path, selection.side, selection.line, selection.start, selection.end, selection.text],
+		["x_test.go", "new", 4, 1, 4, "two"],
+	);
 });
