@@ -51,7 +51,7 @@ const QUESTIONS: Record<WalkthroughSettings["questions"], string> = {
 /** The walkthrough's rules, which hold with any guide. */
 const RULES = `## How to walk (these rules hold with any guide)
 
-1. After open (it shows the review already): write a short overview with overview({ review, markdown }) (what changes
+1. Call open first, before any other reading: it shows the review to the person at once. After open: write a short overview with overview({ review, markdown }) (what changes
    and why, in a few sentences, maybe one Mermaid diagram) and put each finding at its line with note({ review, anchor,
    markdown, tone: "risk" | "info" | "focus" }). Then ask: "Do you want the tour?" Wait for the answer.
 2. When the person wants the tour: write all stops with tour (the stop bar shows their titles). In chat, list the

@@ -46,6 +46,7 @@ export const messages = reviewsPlugin.messages({
 		tourAsked: "Asked for the tour",
 		tourReady: "Start the walkthrough",
 		moreStops: "More stops are coming…",
+		removeReview: "Remove",
 		patchWaiting: "Loading this file's diff…",
 		overview: "Overview",
 		findings: (count: number) => (count === 1 ? "1 finding" : `${count} findings`),

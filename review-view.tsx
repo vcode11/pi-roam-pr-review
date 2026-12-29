@@ -177,6 +177,11 @@ function ReviewLoad({
 					<>
 						<span aria-hidden="true" className={styles.spinner} />
 						<Text>{madeByYou ? (status.step ?? t("loading")) : t("loadingByMaker")}</Text>
+						{remove === undefined ? null : (
+							<Button hierarchy="tertiary" onClick={() => void action.overlap((ctx) => remove({ thing }, ctx))}>
+								{t("removeReview")}
+							</Button>
+						)}
 					</>
 				) : status.kind === "failed" ? (
 					<>

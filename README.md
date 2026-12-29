@@ -4,25 +4,30 @@ A Pi Roam plugin for reading a GitHub pull request with an agent. It stores a sn
 
 ## Use
 
-Install this folder as a Pi Roam plugin. The session's machine needs `git` and an authenticated `gh`.
+Install this folder as a Pi Roam plugin. The machine that reads a PR needs `git` and an authenticated `gh`.
+
+The flow: the diff shows at once, then the agent adds an overview and findings, then asks whether you want the tour.
+
+1. Open a review: the agent's `open`, or **+ (Add a view) → New… → PR review** in a session (a PR link, `owner/repo#123`, or a number in the checkout's repository; optionally a checkout folder). The review opens beside the chat at once and comes to the front. Its header and file list show as soon as `gh` answers; each diff shows as its patch is stored.
+2. The agent writes a short overview (shown above the diff) and puts its findings on their lines (tone risk, info or focus; the header lists them).
+3. The agent asks whether you want the tour. On yes, or when you press **Start tour**, it writes the stops and walks them one per turn. The stop bar appears once a tour exists.
+4. Select code for **Ask** (the selection as a mention in the chat), **Mark** (your highlight; the agent sees it) or **Comment** (drafts, sent to the agent as one message with **Send**; threads show under their lines).
 
 The agent tools are in `pr__reviews__review`:
 
-- `open({ pr, folder? })`: read a PR URL, `owner/repo#number`, or a number in the current repository. `folder` is a checkout on the same machine to read from; by default the conversation's folder. Reuse a ready review of the same PR head in the target place.
-- `files({ review })`: read the stored file list and hidden reasons.
-- `patch({ review, path })`: read one stored patch, including hidden files.
+| Tool | Does |
+| --- | --- |
+| `open({ pr, folder?, workspace? })` | Makes the review (or answers the one of the same PR head in that place) and shows it. |
+| `files`, `patch` | The files with hidden reasons; one file's stored patch. |
+| `guide` | The review's settings and effective guide. |
+| `overview` | The overview above the diff (Markdown, Mermaid). |
+| `note` | A finding under lines, with a tone; or removes one. |
+| `tour`, `go`, `highlight`, `where` | The stops (`append`, `more`), moving your view, highlights, and where you are. |
+| `comments`, `reply`, `resolve` | Comment threads; `reply` and `resolve` take any comment id of a thread. |
 
-After `open`, call `pi__things__workspace__open({ thing: review })` to show the review beside chat. The view shows the PR's head, every shown file's diff (syntax colored with Pi's code colors, changed words marked, unified or split, long lines wrapped), and the hidden files with their reason; each hidden file opens its diff on click. Files with more than 1,000 changed lines start collapsed. The walkthrough, marks, configuration and comments are later build steps.
+Only who made a review loads it, with their own right to the machine (a person's Use, the agents' Work). A checkout matches when any of its remotes is the PR's repository on GitHub (for a fork, usually `upstream`): missing commits are fetched by commit or full ref, the merge-base-to-head diff is read, and no branch or working file changes. Git keeps your system configuration (credential helpers live there) and runs without prompts, filters, external diff programs or user diff settings that change the output. Elsewhere, the GitHub files API is used, and the PR's commits are checked again after reading.
 
-A checkout matches when any of its remotes is the PR's repository on GitHub (for a fork, usually `upstream`). The plugin fetches missing commits from that remote by commit or full ref and reads the merge-base-to-head diff. It does not check out a branch or change working files. Git runs without the system configuration, prompts, filters, external diff programs or user diff settings that change the output. Elsewhere, the plugin uses GitHub's files API. It checks the PR's commits again after reading the files and refuses a changed PR.
-
-Limits: 10,000 files from a checkout, 3,000 from GitHub's API, 1,048,576 characters per stored patch and 64 MiB of patches per review. GitHub leaves out the patch of a large or binary file and does not say which; a missing patch on a changed file has `cut: true`. Reviews remain readable without the checkout. Only the agent that opened a review can store its patches, and a ready review cannot change. When storing fails, the plugin removes the new review if the agents may.
-
-## Open a review from the page
-
-In a session, use **+ (Add a view) → New… → PR review**. Give the pull request (a link, `owner/repo#123`, or a number in the checkout's repository) and, optionally, a checkout folder. Empty: the session's folder on its This device. The pane opens at once and shows the progress; the server reads the PR with your Use of the machine. On failure it shows gh's or git's words with Try again. If the same PR head is open in that place already, the existing review opens instead.
-
-The agent's `open` makes the same kind of review: the server reads it with the agents' Work on the machine, in the conversation's folder or `folder`.
+Limits: 10,000 files from a checkout, 3,000 from GitHub's API, 1,048,576 characters per stored patch and 64 MiB per review. GitHub leaves out the patch of a large or binary file; a missing patch on a changed file shows as cut. A review stuck loading offers Remove.
 
 ## The filter
 
@@ -52,10 +57,10 @@ An example, for a monorepo with Bazel and a personal guide:
 ```jsonc
 // ~/.config/pi/server/default/pr.reviews.json
 {
-	"guide": "~/code/pr/agent/pr-review.md",
+	"guide": "~/notes/review-guide.md",
 	"filter": {
 		"hide": ["**/BUILD.bazel"],
-		"keep": ["**/pentest/**", "**/devtest/**", "**/loadtest/**"],
+		"keep": ["**/loadtest/**"],
 		"tests": "hide"
 	},
 	"walkthrough": { "stops": [5, 7], "questions": "some", "subagentLines": 300 }

@@ -362,6 +362,8 @@
 /* Words for a screen reader only: whether a line was added or removed. */
 .screenReader {
 	position: absolute;
+	-webkit-user-select: none;
+	user-select: none;
 	inline-size: 1px;
 	block-size: 1px;
 	overflow: hidden;

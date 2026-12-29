@@ -11,6 +11,9 @@ review's guide says how to tell the story; this skill says how to drive the tool
 
 ## Open
 
+Call `open` first, before you read anything else: it shows the review to the person at once and brings its tab to the
+front, so they read while you work.
+
 1. `open({ pr })` with the PR's URL, `owner/repo#n`, or a number in your folder's repository. Give `folder` when a
    checkout of the repository is elsewhere on your machine: a checkout reads a PR of any size.
 2. Show it: `pi__things__workspace__open({ thing: review })`.
