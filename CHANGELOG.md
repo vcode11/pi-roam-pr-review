@@ -10,3 +10,6 @@
 - Walk the person through the PR: `tour`, `go`, `highlight`, `note` (Markdown, Mermaid) and `where`; a stop bar; the person's file, lines, selection and stop in the agent's prompt.
 - Show the diff beside chat and as the review's full view: syntax colors, changed words, unified and split layouts, wrapped lines, hidden files on request.
 - Differences from `pr`'s filter: `BUILD.bazel` files are no longer hidden by default (add a hide rule); generated-code markers match without case; binary files are hidden as assets; project-specific not-a-test folder names are gone (add keep rules).
+- Configuration: `pr.reviews.json` (guide, filter rules, walkthrough settings) through Pi's config reader, and the repository's `.pi/review.md` and `.pi/review.json` read at the PR's head; nearest wins; bad fields are skipped and reported.
+- A default review guide, a settings section on every guide, and the `guide` tool; `open` answers the settings. A reviewer subagent writes the stops above a size limit.
+- The `pr-walkthrough` skill.

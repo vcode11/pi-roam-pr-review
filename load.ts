@@ -25,6 +25,7 @@ import {
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { PlaceFoldersOf } from "@earendil-works/pi-roam/v1/server/files";
+import { NO_USER, resolveSettings, type SettingsRecord, type UserLevel } from "./config.ts";
 import {
 	PATCH_MAX,
 	PATCHES_MAX,
@@ -36,7 +37,7 @@ import {
 	type StatusRecord,
 } from "./contract.ts";
 import type { FileDiff } from "./diff.ts";
-import { Attributes, DEFAULT_RULES, hiddenReason } from "./filter.ts";
+import { Attributes, type FilterRules, hiddenReason } from "./filter.ts";
 import { type PullRequestRead, type Run, readPullRequest } from "./github.ts";
 import { capture } from "./run.ts";
 import type { PatchesStore } from "./store.ts";
@@ -51,9 +52,11 @@ export type LoadTarget = {
 	readonly store: Reference<typeof PatchesStore>;
 	readonly status: (status: StatusRecord, ctx: Ctx<PiRoamPrincipal>) => Promise<void>;
 	readonly write: (
-		read: { pr: PullRequestRecord; files: ReviewFileRecord[]; source: "git" | "github" },
+		read: { pr: PullRequestRecord; files: ReviewFileRecord[]; source: "git" | "github"; settings: SettingsRecord },
 		ctx: Ctx<PiRoamPrincipal>,
 	) => Promise<void>;
+	/** The user's settings level, read at each load (none: the plugin's defaults). */
+	readonly user?: () => Promise<UserLevel>;
 	/** Reads the PR some other way than on the machine (tests). */
 	readonly read?: ReadPullRequest;
 	/** The handles a read on the machine uses, made where the review's object is built (`machinesFor`). */
@@ -86,14 +89,20 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 	const { input, thing, workspace, store } = target;
 	try {
 		await target.status({ kind: "loading", step: "Finding the machine and folder…" }, ctx);
+		const user = (await target.user?.()) ?? NO_USER;
 		const read = await (target.read ?? readOnMachine(target))(input, ctx);
 		const attributes = new Attributes(read.attributes);
-		const files = read.files.map((file) => fileRecord(file, attributes));
+		const resolved = resolveSettings(user, read.repo, read.pr.headSha);
+		const files = read.files.map((file) => fileRecord(file, attributes, resolved.filter));
+		const settings = resolved.record(coreLines(files));
 		const notes = [...read.notes];
 		if (attributes.exhausted)
 			notes.push(
 				"Some paths cost too much to match against .gitattributes; they were not checked for linguist-generated.",
 			);
+		notes.push(...settings.problems.slice(0, 4));
+		if (settings.problems.length > 4)
+			notes.push(`${settings.problems.length - 4} more settings problems: see the review's settings.`);
 		const batches = [...batchesOf(read.files)];
 		const chars = batches.flat().reduce((sum, { patch }) => sum + patch.text.length, 0);
 		if (chars > PATCHES_MAX)
@@ -116,6 +125,7 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 				pr: { ...read.pr, body: read.pr.body.slice(0, 65_536), title: read.pr.title.slice(0, 1000) },
 				files,
 				source: read.source,
+				settings,
 			},
 			ctx,
 		);
@@ -180,8 +190,13 @@ export function headKey(read: PullRequestRead): string {
 	return `${read.pr.repo.toLowerCase()}#${read.pr.number}@${read.pr.headSha}`;
 }
 
-function fileRecord(file: FileDiff, attributes: Attributes): ReviewFileRecord {
-	const hidden = hiddenReason(file, DEFAULT_RULES, attributes);
+/** The changed lines of the files a review shows. */
+function coreLines(files: readonly ReviewFileRecord[]): number {
+	return files.reduce((sum, file) => (file.hidden === undefined ? sum + file.additions + file.deletions : sum), 0);
+}
+
+function fileRecord(file: FileDiff, attributes: Attributes, rules: FilterRules): ReviewFileRecord {
+	const hidden = hiddenReason(file, rules, attributes);
 	return {
 		path: file.path,
 		...(file.previous !== undefined ? { previous: file.previous } : {}),

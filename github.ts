@@ -2,6 +2,7 @@
 // checkout of the repository (any size, at pinned commits), or with `gh` when the folder is no such checkout. Runs
 // programs directly, never a shell, through the `Run` it is given.
 
+import { type RepoFiles, readRepoFiles } from "./config.ts";
 import { FILES_MAX } from "./contract.ts";
 import { type FileDiff, parseDiff } from "./diff.ts";
 
@@ -47,6 +48,8 @@ export type PullRequestRead = {
 	readonly source: "git" | "github";
 	/** Why the diff came from GitHub though a checkout was looked for, and other things the agent should know. */
 	readonly notes: readonly string[];
+	/** The repository's review files at the head (`config.ts`). */
+	readonly repo?: RepoFiles;
 };
 
 /** A PR named by a URL (`https://github.com/o/r/pull/12`), `o/r#12`, or a number in the folder's repository. */
@@ -235,12 +238,14 @@ async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequ
 	if (files.length > FILES_MAX)
 		throw new Error(`The PR changes ${files.length} files; a review holds at most ${FILES_MAX}.`);
 	const attributes = await git(["show", `${pr.headSha}:.gitattributes`]);
+	const repo = await readRepoFiles((path) => git(["show", `${pr.headSha}:${path}`]));
 	return {
 		pr: { ...pr, mergeBase },
 		files,
 		attributes: attributes.exitCode === 0 && !attributes.cut ? attributes.stdout : "",
 		source: "git",
 		notes: [],
+		repo,
 	};
 }
 
@@ -288,22 +293,29 @@ async function readWithGitHub(run: Run, pr: Base, expectedFiles: number): Promis
 		current.changedFiles !== expectedFiles
 	)
 		throw new Error("The PR changed while it was read. Open it again.");
-	const attributes = await run(
-		[
-			"gh",
-			"api",
-			`repos/${pr.repo}/contents/.gitattributes?ref=${pr.headSha}`,
-			"-H",
-			"Accept: application/vnd.github.raw",
-		],
-		{ limit: SMALL, timeoutMs: QUICK_MS },
-	);
+	const atHead = (path: string) =>
+		run(
+			[
+				"gh",
+				"api",
+				`repos/${pr.repo}/contents/${path}?ref=${pr.headSha}`,
+				"-H",
+				"Accept: application/vnd.github.raw",
+			],
+			{
+				limit: SMALL,
+				timeoutMs: QUICK_MS,
+			},
+		);
+	const attributes = await atHead(".gitattributes");
+	const repo = await readRepoFiles(atHead);
 	return {
 		pr: { ...pr, mergeBase },
 		files,
 		attributes: attributes.exitCode === 0 ? attributes.stdout : "",
 		source: "github",
 		notes: [],
+		repo,
 	};
 }
 
