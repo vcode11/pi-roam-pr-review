@@ -24,7 +24,6 @@ import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
 import {
 	type AnchorRecord,
 	COMMENTS_MAX,
-	COMMENTS_PER_AUTHOR,
 	type CommentRecord,
 	CommentSchema,
 	type FocusRecord,
