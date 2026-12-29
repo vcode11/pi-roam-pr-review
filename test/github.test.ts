@@ -283,3 +283,22 @@ it("says why it fell back to GitHub when the checkout's fetch failed, and ignore
 	assert.match(read.notes[0]!, /head commit could not be fetched from origin/);
 	assert.ok(!calls.some((c) => c.includes("-- evil")));
 });
+
+it("reads .gitattributes and the .pi files at the merge base, never at the PR's head", async () => {
+	const { run, calls } = fake((argv) => {
+		const s = argv.join(" ");
+		if (s.startsWith("gh pr view")) return { stdout: VIEW };
+		if (s.endsWith("remote -v")) return { stdout: "origin\tgit@github.com:o/r.git (fetch)\n" };
+		if (s.includes("cat-file -e")) return {};
+		if (s.includes("merge-base")) return { stdout: MERGE_BASE };
+		if (s.includes(" diff ")) return { stdout: DIFF };
+		return undefined;
+	});
+	await readPullRequest(run, "o/r#7");
+	const shows = calls.filter((c) => c.includes(" show "));
+	assert.ok(shows.length >= 3, shows.join("\n"));
+	for (const show of shows) {
+		assert.ok(show.includes(`${MERGE_BASE}:`), show);
+		assert.ok(!show.includes(`${HEAD}:`), show);
+	}
+});

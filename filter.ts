@@ -70,6 +70,8 @@ export function isTestPath(path: string): boolean {
 /** Why `file` is hidden under `rules` and the repository's `attributes`; none when it is shown. */
 export function hiddenReason(file: FileDiff, rules: FilterRules, attributes: Attributes): HiddenReason | undefined {
 	const { path } = file;
+	// What decides how reviews run is never hidden: no rule, attribute or default may take it out of sight.
+	if (isReviewSetting(path)) return undefined;
 	if (rules.keep.some((glob) => globMatches(glob, path))) return undefined;
 	if (rules.hide.some((glob) => globMatches(glob, path))) return "rule";
 	if (LOCKFILE.test(path)) return "lockfile";
@@ -132,3 +134,8 @@ export class Attributes {
 
 const GENERATED_ON = new Set(["linguist-generated", "linguist-generated=true"]);
 const GENERATED_OFF = new Set(["-linguist-generated", "!linguist-generated", "linguist-generated=false"]);
+
+/** Whether `path` is a file that decides how this repository's reviews run (the `.pi/` folder, `.gitattributes`). */
+export function isReviewSetting(path: string): boolean {
+	return path.startsWith(".pi/") || path === ".gitattributes";
+}

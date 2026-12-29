@@ -1,6 +1,6 @@
 // A review's settings, nearest wins: the plugin's defaults, the user's `pr.reviews.json` (`config-server.ts` reads it),
 // then the repository's `.pi/review.md` (a guide added after the user's) and `.pi/review.json` (filter rules only), read
-// at the PR's head. Every field is checked on its own: a bad or unknown one is skipped and reported, never the whole
+// at the PR's merge base, never its head: a PR's author must not choose the guide and rules its own review follows. Every field is checked on its own: a bad or unknown one is skipped and reported, never the whole
 // file. Pure: the server, the worker and the tests import it.
 
 import { arr, int, obj, oneOf, type Static, str } from "@earendil-works/pi-roam/v1";
@@ -61,10 +61,10 @@ export type UserLevel = {
 
 export const NO_USER: UserLevel = { level: {}, notes: [] };
 
-/** The repository's review files at the PR's head, as read (none: not in the repository). */
+/** The repository's review files at the PR's merge base, as read (none: not in the repository). */
 export type RepoFiles = { readonly json?: string; readonly guide?: string; readonly notes?: readonly string[] };
 
-/** The repository's files a review reads at the head. */
+/** The repository's files a review reads at the merge base. */
 export const REPO_JSON = ".pi/review.json";
 export const REPO_GUIDE = ".pi/review.md";
 
@@ -140,7 +140,7 @@ export function parseRepoJson(text: string): {
  * The effective settings: the defaults, then `user`, then the repository's `repo` files (its rules added to the user's,
  * its `tests` nearest; its guide after the user's). `coreLines`: the changed lines of the files shown under them.
  */
-export function resolveSettings(user: UserLevel, repo: RepoFiles | undefined, head: string): Resolved {
+export function resolveSettings(user: UserLevel, repo: RepoFiles | undefined, base: string): Resolved {
 	const problems: string[] = [...user.notes, ...(repo?.notes ?? [])];
 	const sources: string[] = [user.guide === undefined ? "the plugin's default guide" : `guide: ${user.guide.path}`];
 	let repoFilter: NonNullable<Level["filter"]> = {};
@@ -148,7 +148,7 @@ export function resolveSettings(user: UserLevel, repo: RepoFiles | undefined, he
 		const parsed = parseRepoJson(repo.json);
 		repoFilter = parsed.filter;
 		problems.push(...parsed.problems.map((p) => `${REPO_JSON}${p.at} ${p.text}`));
-		sources.push(`${REPO_JSON} at ${head.slice(0, 10)}`);
+		sources.push(`${REPO_JSON} at the merge base ${base.slice(0, 10)}`);
 	}
 	const filter: FilterRules = {
 		hide: [...(user.level.filter?.hide ?? DEFAULT_RULES.hide), ...(repoFilter.hide ?? [])],
@@ -159,7 +159,7 @@ export function resolveSettings(user: UserLevel, repo: RepoFiles | undefined, he
 	let guide = user.guide?.text ?? DEFAULT_GUIDE;
 	if (repo?.guide !== undefined && repo.guide.trim() !== "") {
 		guide = `${guide.trimEnd()}\n\n## This repository's guide (${REPO_GUIDE})\n\n${cut(repo.guide, problems, REPO_GUIDE).trim()}\n`;
-		sources.push(`${REPO_GUIDE} at ${head.slice(0, 10)}`);
+		sources.push(`${REPO_GUIDE} at the merge base ${base.slice(0, 10)}`);
 	}
 	return {
 		filter,
@@ -192,14 +192,14 @@ export function cut(text: string, problems: string[], name: string): string {
 	return text.slice(0, GUIDE_MAX);
 }
 
-/** Reads the repository's review files at the head through `show` (git show or GitHub's contents API). */
+/** Reads the repository's review files at the merge base through `show` (git show or GitHub's contents API). */
 export async function readRepoFiles(show: (path: string) => Promise<RunOutput>): Promise<RepoFiles> {
 	const notes: string[] = [];
 	const one = async (path: string) => {
 		const out = await show(path);
 		if (out.exitCode !== 0) return undefined;
 		if (out.cut) {
-			notes.push(`${path} at the head is too large and was not read.`);
+			notes.push(`${path} at the merge base is too large and was not read.`);
 			return undefined;
 		}
 		return out.stdout;

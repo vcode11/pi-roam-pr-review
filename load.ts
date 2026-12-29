@@ -37,7 +37,7 @@ import {
 	type StatusRecord,
 } from "./contract.ts";
 import type { FileDiff } from "./diff.ts";
-import { Attributes, type FilterRules, hiddenReason } from "./filter.ts";
+import { Attributes, type FilterRules, hiddenReason, isReviewSetting } from "./filter.ts";
 import { type PullRequestRead, type Run, readPullRequest } from "./github.ts";
 import { capture } from "./run.ts";
 import type { PatchesStore } from "./store.ts";
@@ -92,13 +92,18 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 		const user = (await target.user?.()) ?? NO_USER;
 		const read = await (target.read ?? readOnMachine(target))(input, ctx);
 		const attributes = new Attributes(read.attributes);
-		const resolved = resolveSettings(user, read.repo, read.pr.headSha);
+		const resolved = resolveSettings(user, read.repo, read.pr.mergeBase);
 		const files = read.files.map((file) => fileRecord(file, attributes, resolved.filter));
 		const settings = resolved.record(coreLines(files));
 		const notes = [...read.notes];
 		if (attributes.exhausted)
 			notes.push(
 				"Some paths cost too much to match against .gitattributes; they were not checked for linguist-generated.",
+			);
+		const changedSettings = files.filter((file) => isReviewSetting(file.path)).map((file) => file.path);
+		if (changedSettings.length > 0)
+			notes.push(
+				`This PR changes ${changedSettings.slice(0, 5).join(", ")}: the rules and guide used are the merge base's (${read.pr.mergeBase.slice(0, 10)}), never the PR's own. Read these changes first: they would change how this repository's reviews run.`,
 			);
 		notes.push(...settings.problems.slice(0, 4));
 		if (settings.problems.length > 4)

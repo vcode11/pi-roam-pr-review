@@ -40,7 +40,7 @@ export type PullRequest = {
 	readonly mergeBase: string;
 };
 
-/** A pull request read: its metadata, its files, its root `.gitattributes` at the head, and where the diff came from. */
+/** A pull request read: its metadata, its files, its root `.gitattributes` and `.pi/` files at the merge base, and where the diff came from. */
 export type PullRequestRead = {
 	readonly pr: PullRequest;
 	readonly files: readonly FileDiff[];
@@ -237,8 +237,9 @@ async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequ
 	const files = parseDiff(diff.stdout);
 	if (files.length > FILES_MAX)
 		throw new Error(`The PR changes ${files.length} files; a review holds at most ${FILES_MAX}.`);
-	const attributes = await git(["show", `${pr.headSha}:.gitattributes`]);
-	const repo = await readRepoFiles((path) => git(["show", `${pr.headSha}:${path}`]));
+	// Read at the merge base, never the head: the PR's author must not choose the rules and guide its review follows.
+	const attributes = await git(["show", `${mergeBase}:.gitattributes`]);
+	const repo = await readRepoFiles((path) => git(["show", `${mergeBase}:${path}`]));
 	return {
 		pr: { ...pr, mergeBase },
 		files,
@@ -293,12 +294,13 @@ async function readWithGitHub(run: Run, pr: Base, expectedFiles: number): Promis
 		current.changedFiles !== expectedFiles
 	)
 		throw new Error("The PR changed while it was read. Open it again.");
-	const atHead = (path: string) =>
+	// Read at the merge base, never the head: the PR's author must not choose the rules and guide its review follows.
+	const atBase = (path: string) =>
 		run(
 			[
 				"gh",
 				"api",
-				`repos/${pr.repo}/contents/${path}?ref=${pr.headSha}`,
+				`repos/${pr.repo}/contents/${path}?ref=${mergeBase}`,
 				"-H",
 				"Accept: application/vnd.github.raw",
 			],
@@ -307,8 +309,8 @@ async function readWithGitHub(run: Run, pr: Base, expectedFiles: number): Promis
 				timeoutMs: QUICK_MS,
 			},
 		);
-	const attributes = await atHead(".gitattributes");
-	const repo = await readRepoFiles(atHead);
+	const attributes = await atBase(".gitattributes");
+	const repo = await readRepoFiles(atBase);
 	return {
 		pr: { ...pr, mergeBase },
 		files,

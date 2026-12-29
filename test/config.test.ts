@@ -58,7 +58,7 @@ it("adds the repository's rules to the user's, lets its tests setting win, and a
 	]);
 });
 
-it("reads the repository's review files at the PR head, from a checkout and from GitHub", async () => {
+it("reads the repository's review files at the merge base, never the PR's head, from a checkout and from GitHub", async () => {
 	const view = JSON.stringify({
 		number: 7,
 		changedFiles: 1,
@@ -90,8 +90,10 @@ it("reads the repository's review files at the PR head, from a checkout and from
 						{ filename: "x.go", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
 					]),
 				);
-			if (s.includes(`show ${HEAD}:.pi/review.json`) || s.includes(`contents/.pi/review.json?ref=${HEAD}`))
+			const base = "c".repeat(40);
+			if (s.includes(`show ${base}:.pi/review.json`) || s.includes(`contents/.pi/review.json?ref=${base}`))
 				return out(rules);
+			if (s.includes(`${HEAD}:.pi/`) || s.includes(`?ref=${HEAD}`)) return out('{ "filter": { "hide": ["**"] } }');
 			return { exitCode: 1, stdout: "", stderr: "", cut: false };
 		};
 	assert.deepEqual((await readPullRequest(fake("o/r"), "o/r#7")).repo, { json: rules });

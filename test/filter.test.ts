@@ -305,3 +305,11 @@ it("gives each path its own .gitattributes budget instead of silently showing ge
 		assert.equal(attributes.generated(`src/module${i}/file${i}.gen.ts`), true, `file ${i}`);
 	assert.equal(attributes.exhausted, false);
 });
+
+it("never hides the files that decide how reviews run, whatever a rule or an attribute says", () => {
+	const rules = { hide: ["**"], keep: [], tests: "hide" as const };
+	const attributes = new Attributes("* linguist-generated\n");
+	for (const path of [".pi/review.md", ".pi/review.json", ".pi/skills/x/SKILL.md", ".gitattributes"])
+		assert.equal(hiddenReason(fileAt(path), rules, attributes), undefined, path);
+	assert.equal(hiddenReason(fileAt("src/x.go"), rules, attributes), "rule");
+});

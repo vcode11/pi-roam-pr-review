@@ -26,7 +26,7 @@ The agent's `open` makes the same kind of review: the server reads it with the a
 
 ## The filter
 
-The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the head's root `.gitattributes`; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule (see Configuration).
+The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the root `.gitattributes` at the PR's merge base; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule (see Configuration).
 
 ## Configuration
 
@@ -34,7 +34,7 @@ Three levels. The nearest level wins:
 
 1. The plugin's defaults: the default review guide (`guide.ts`), the default filter, 5 to 7 stops, no questions from the agent, and a reviewer subagent above 300 changed lines.
 2. Your file `pr.reviews.json` in the Pi's config folder (`~/.config/pi/server/default/` for the default Pi). Pi reads it live, with comments and trailing commas. Each field is checked alone: a bad or unknown field is skipped and reported (`pi-roam config check`, and the review's notes), and the other fields apply.
-3. The repository, read at the PR's head: `.pi/review.md` is added after your guide, and `.pi/review.json` adds filter rules (`{ "filter": { "hide": [], "keep": [], "tests": "show" } }`; other fields are ignored there).
+3. The repository, read at the PR's merge base (never the PR's head, so a PR's author can't choose the guide or rules its own review follows): `.pi/review.md` is added after your guide, and `.pi/review.json` adds filter rules (`{ "filter": { "hide": [], "keep": [], "tests": "show" } }`; other fields are ignored there). Files under `.pi/` and `.gitattributes` are never hidden, and a PR that changes them says so in the review's notes.
 
 | Field | Value |
 | --- | --- |
