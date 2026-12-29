@@ -14,6 +14,9 @@ import styles from "./review.module.css";
 export type ThreadActions = {
 	readonly reply?: (thread: string, body: string) => void;
 	readonly drop?: (id: string) => void;
+	/** Removes a sent comment; offered on the viewer's own (`mine`). */
+	readonly remove?: (id: string) => void;
+	readonly mine?: (comment: CommentRecord) => boolean;
 	readonly resolve?: (thread: string, open: boolean) => void;
 };
 
@@ -46,6 +49,14 @@ export function Thread({
 						{each === root && resolved ? <span className={styles.badge}>{t("resolved")}</span> : null}
 						{each.state === "draft" && actions.drop !== undefined ? (
 							<Button className={styles.commentAct} hierarchy="tertiary" onClick={() => actions.drop?.(each.id)}>
+								{t("deleteDraft")}
+							</Button>
+						) : each.state !== "draft" && actions.remove !== undefined && actions.mine?.(each) === true ? (
+							<Button
+								className={styles.commentAct}
+								hierarchy="tertiary"
+								onClick={() => actions.remove?.(each.id)}
+							>
 								{t("deleteDraft")}
 							</Button>
 						) : null}

@@ -2,7 +2,7 @@
 // one (`resolve`). The person writes drafts in the pane and sends them as one message. Shaped as Pi Roam's
 // `pi__vcs__tools` (`plugins/vcs/tools.ts`).
 
-import { agentTool, arr, bool, int, obj, oneOf, opt, str, Workspace } from "@earendil-works/pi-roam/v1";
+import { agentTool, arr, bool, int, invalid, obj, oneOf, opt, str, Workspace } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type CommentRecord, ReviewId, ReviewKind } from "./contract.ts";
@@ -55,17 +55,32 @@ function commentsTool() {
 	});
 }
 
+/** The thread a comment id (or a thread id, `thread`) names, from what the agents read of the review. */
+function threadOf(all: readonly CommentRecord[], comment: string | undefined, thread: string | undefined): string {
+	const id = comment ?? thread;
+	if (id === undefined) throw invalid("args", "Give `comment`: the id of any comment in the thread.");
+	const found = all.find((each) => each.id === id && each.state !== "draft");
+	if (found === undefined) throw invalid("args", `The review has no comment ${id} you can read.`);
+	return found.thread === "" ? found.id : found.thread;
+}
+
 function replyTool() {
 	return defineTool({
 		name: "reply",
-		description: `Answers thread \`thread\` in a review (${REVIEW_FROM}); the person sees it at once under the thread's lines. Answers the reply's id.`,
-		parameters: obj({ review: ReviewId, thread: str({ min: 1, max: 40 }), body: str({ min: 1, max: 8000 }) }),
-		structuredOutputSchema: obj({ id: str() }),
-		execute: async ({ review, thread, body }, _api, context) =>
+		description: `Answers the thread of comment \`comment\` (any comment id in it) in a review (${REVIEW_FROM}); the person sees it at once under the thread's lines. Answers the reply's id.`,
+		parameters: obj({
+			review: ReviewId,
+			comment: opt(str({ min: 1, max: 40 })),
+			thread: opt(str({ min: 1, max: 40 })),
+			body: str({ min: 1, max: 8000 }),
+		}),
+		structuredOutputSchema: obj({ id: str(), thread: str() }),
+		execute: async ({ review, comment, thread, body }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
 					const ref = await getThingWith(ReviewKind, review, "write", ctx);
-					return { id: await ref.reply({ thread, body }, ctx) };
+					const root = threadOf(ref.comments.value, comment, thread);
+					return { id: await ref.reply({ thread: root, body }, ctx), thread: root };
 				}, context),
 			),
 	});
@@ -74,15 +89,21 @@ function replyTool() {
 function resolveTool() {
 	return defineTool({
 		name: "resolve",
-		description: `Marks thread \`thread\` of a review (${REVIEW_FROM}) resolved, or open again (\`open: true\`).`,
-		parameters: obj({ review: ReviewId, thread: str({ min: 1, max: 40 }), open: opt(bool()) }),
+		description: `Marks the thread of comment \`comment\` (any comment id in it) in a review (${REVIEW_FROM}) resolved, or open again (\`open: true\`).`,
+		parameters: obj({
+			review: ReviewId,
+			comment: opt(str({ min: 1, max: 40 })),
+			thread: opt(str({ min: 1, max: 40 })),
+			open: opt(bool()),
+		}),
 		structuredOutputSchema: obj({ thread: str() }),
-		execute: async ({ review, thread, open }, _api, context) =>
+		execute: async ({ review, comment, thread, open }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
 					const ref = await getThingWith(ReviewKind, review, "write", ctx);
-					await ref.resolve({ thread, ...(open === undefined ? {} : { open }) }, ctx);
-					return { thread };
+					const root = threadOf(ref.comments.value, comment, thread);
+					await ref.resolve({ thread: root, ...(open === undefined ? {} : { open }) }, ctx);
+					return { thread: root };
 				}, context),
 			),
 	});

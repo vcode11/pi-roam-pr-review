@@ -271,6 +271,8 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		status: StatusSchema,
 		/** Whether the caller made the review: only its maker loads it, with the maker's own right to the machine. */
 		madeByYou: bool(),
+		/** The caller's key, as comments and marks name their authors (`by`, `author.key`). */
+		you: str(),
 		tour: arr(StopSchema),
 		focus: FocusSchema,
 		notes: arr(NoteSchema),
@@ -321,6 +323,8 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		reply: method(obj({ thread: str({ min: 1, max: 40 }), body: str({ min: 1, max: 8000 }) }), str()),
 		/** Removes the calling person's draft `id`. */
 		dropDraft: method(obj({ id: str({ min: 1, max: 40 }) })),
+		/** Removes comment `id`, the caller's own (a thread's first takes its replies with it). */
+		removeComment: method(obj({ id: str({ min: 1, max: 40 }) })),
 		/**
 		 * Sends the calling person's drafts to the session's main agent as one message (the review must be in a
 		 * session, and the person may send there); answers how many went.
@@ -339,6 +343,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"ready",
 				"status",
 				"madeByYou",
+				"you",
 				"patch",
 				"tour",
 				"focus",
@@ -353,6 +358,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"comment",
 				"reply",
 				"dropDraft",
+				"removeComment",
 				"send",
 				"resolve",
 			],

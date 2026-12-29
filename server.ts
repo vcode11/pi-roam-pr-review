@@ -279,6 +279,13 @@ export function serveReviews(
 					await comments.update((current) => current.filter((each) => each.id !== id && each.thread !== id), ctx);
 					return null;
 				},
+				removeComment: async ({ id }, ctx) => {
+					const found = comments.value.value.find((each) => each.id === id);
+					if (found === undefined) throw invalid("args", `The review has no comment ${id}.`);
+					if (found.author.key !== callerKey) throw invalid("args", "Only who wrote a comment removes it.");
+					await comments.update((current) => current.filter((each) => each.id !== id && each.thread !== id), ctx);
+					return null;
+				},
 				send: async (ctx) => {
 					if (writer(ctx).kind !== "person") throw invalid("args", "Only a person sends comments.");
 					const drafts = comments.value.value.filter(
@@ -435,6 +442,7 @@ export function serveReviews(
 				source: () => source.value,
 				ready: () => ready.value,
 				status: () => status.value,
+				you: () => self.derive([maker.value], () => callerKey),
 				madeByYou: () => self.derive([maker.value], ([key]) => key !== "" && key === callerKey),
 				load: async (ctx) => {
 					const now = status.value.value;

@@ -61,7 +61,7 @@ const SPLIT_MIN_WIDTH = 760;
 /** What the view reads: whether the review is ready; the ready review holds the rest itself. */
 export type ReviewRead = ["status", "ready"];
 
-const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments"] as const;
+const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments", "you"] as const;
 
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
@@ -185,7 +185,7 @@ function ReadyReview({
 	readonly thing: ReviewId;
 	readonly workspace: WorkspaceId;
 }) {
-	const { pr, files, tour, focus, notes, status, marks, comments } = held.data;
+	const { pr, files, tour, focus, notes, status, marks, comments, you } = held.data;
 	const ready = true;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
@@ -282,6 +282,12 @@ function ReadyReview({
 			...(can?.dropDraft === undefined
 				? {}
 				: { drop: (id: string) => void action.overlap((ctx) => can.dropDraft({ id }, ctx)) }),
+			...(can?.removeComment === undefined
+				? {}
+				: {
+						remove: (id: string) => void action.overlap((ctx) => can.removeComment({ id }, ctx)),
+						mine: (comment: CommentRecord) => comment.author.key === you,
+					}),
 			...(can?.resolve === undefined
 				? {}
 				: {
@@ -289,7 +295,7 @@ function ReadyReview({
 							void action.overlap((ctx) => can.resolve({ thread, ...(open ? { open: true } : {}) }, ctx)),
 					}),
 		}),
-		[can, action],
+		[can, action, you],
 	);
 	const underOf = useMemo(() => {
 		const replies = new Map<string, CommentRecord[]>();

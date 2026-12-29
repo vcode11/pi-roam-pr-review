@@ -81,8 +81,8 @@ export function commentsText({
 	});
 	const head = `<review-comments review="${escaped(review)}" pr="${escaped(`${pr.repo}#${pr.number}`)}" head="${pr.headSha.slice(0, 10)}">`;
 	const how =
-		"Review comments on the PR, sent from the review pane. Answer each in its thread with pr__reviews__review__reply " +
-		"(and resolve a thread you settled with pr__reviews__review__resolve); say in chat what you changed or found.";
+		`Review comments on the PR, sent from the review pane. Answer each in its thread with pr__reviews__review__reply({ review: "${escaped(review)}", comment: "<its id>", body }) ` +
+		`and resolve a thread you settled with pr__reviews__review__resolve({ review: "${escaped(review)}", comment: "<its id>" }); say in chat what you changed or found.`;
 	return `${how}\n${head}\n${lines.join("\n")}\n</review-comments>`;
 }
 

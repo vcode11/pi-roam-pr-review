@@ -74,6 +74,7 @@ beforeEach(async () => {
 	const madeByYou = standInValue(true);
 	const marks = standInValue<MarkRecord[]>([]);
 	const comments = standInValue<CommentRecord[]>([]);
+	const you = standInValue("person:ann");
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -128,6 +129,8 @@ beforeEach(async () => {
 					comment: async () => "c1",
 					reply: async () => "r1",
 					dropDraft: async () => null,
+					removeComment: async () => null,
+					you: () => you.watch(self),
 					send: async () => 0,
 					resolve: async () => null,
 					load: async () => {
