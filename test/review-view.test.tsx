@@ -15,6 +15,7 @@ import {
 	type ReviewFileRecord,
 	ReviewKind,
 	ReviewView,
+	type StatusRecord,
 	type StopRecord,
 } from "../contract.ts";
 import reviewWeb from "../web.tsx";
@@ -34,6 +35,8 @@ const PATCH = `diff --git a/x_test.go b/x_test.go
 `;
 
 let page: PageStandIns;
+let status: ReturnType<typeof standInValue<StatusRecord>>;
+let loads = 0;
 
 beforeEach(async () => {
 	const pi = ids.workspace("pi");
@@ -57,6 +60,7 @@ beforeEach(async () => {
 		{ path: "x_test.go", status: "modified", additions: 3, deletions: 2, binary: false, hidden: "test" },
 	]);
 	const ready = standInValue(true);
+	status = standInValue<StatusRecord>({ kind: "ready" });
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -82,7 +86,7 @@ beforeEach(async () => {
 				workspace: pi,
 				kind: ids.kind("pi.things.pi"),
 				name: "Root",
-				things: [{ thing: review, kind: ReviewKind.name, name: "Review", ticks: ["read"] }],
+				things: [{ thing: review, kind: ReviewKind.name, name: "Review", ticks: ["read", "write"] }],
 			},
 			serve: [
 				standIn(ReviewKind, ({ self }) => ({
@@ -100,8 +104,11 @@ beforeEach(async () => {
 					note: async () => "n2",
 					here: async () => null,
 					patch: async () => ({ text: PATCH, cut: false }),
-					addPatches: async () => null,
-					markReady: async () => null,
+					status: () => status.watch(self),
+					load: async () => {
+						loads += 1;
+						return { kind: "ready" as const };
+					},
 				})),
 			],
 			builtIns: ["things", "transcript", "mentions", "preferences"],
@@ -163,4 +170,12 @@ it("follows the agent's go into a hidden file, marks the exact columns, and draw
 	assert.match(row5.nextElementSibling?.textContent ?? "", /A note under five/);
 	assert.ok(page.screen.getByText("Stop 1 of 1"));
 	assert.ok(page.screen.getByText("The new value"));
+});
+
+it("shows why a load failed, and Try again loads it once more", async () => {
+	loads = 0;
+	status.set({ kind: "failed", error: "gh: To get started with GitHub CLI, please run: gh auth login" });
+	await page.screen.findByText(/gh auth login/);
+	await page.user.click(page.screen.getByRole("button", { name: "Try again" }));
+	await waitFor(() => assert.equal(loads, 1));
 });

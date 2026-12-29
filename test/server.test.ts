@@ -1,16 +1,49 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, defineFacet } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ReviewKind } from "../contract.ts";
-import { randomKey, sha256 } from "../key.ts";
+import { parseDiff } from "../diff.ts";
+import type { PullRequestRead } from "../github.ts";
 import { reviewsPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import { serveReviews } from "../server.ts";
 import { whereSection } from "../walkthrough.ts";
 
+const PATCH =
+	"diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -10,2 +10,3 @@\n keep()\n-old(1)\n+retry(ctx, fn)\n+done()\n";
+
+const PR = {
+	repo: "o/r",
+	number: 7,
+	title: "Fix",
+	url: "https://github.com/o/r/pull/7",
+	author: "ann",
+	body: "",
+	draft: false,
+	baseRef: "main",
+	headRef: "fix",
+	baseSha: "a".repeat(40),
+	headSha: "b".repeat(40),
+	mergeBase: "c".repeat(40),
+};
+
+/** What the next read answers, or throws. */
+let reads: (() => PullRequestRead)[];
 let k: KindServer<typeof ReviewKind>;
+
 beforeEach(async () => {
+	reads = [];
+	const server = defineFacet((host) =>
+		serveReviews(host, {
+			read: async () => {
+				const next = reads.shift();
+				if (next === undefined)
+					return { pr: PR, files: parseDiff(PATCH), attributes: "", source: "git", notes: [] };
+				return next();
+			},
+		}),
+	);
 	k = await kindServer(
 		{ name: reviewsPlugin.name, root: fileURLToPath(new URL("../", import.meta.url)), server },
 		ReviewKind,
@@ -19,91 +52,63 @@ beforeEach(async () => {
 });
 afterEach(() => k.close());
 
-it("refuses incomplete snapshots, writes without the opening key or after readiness, and retains patches across reload", async () => {
+it("loads the PR's files and patches, refuses a path it has not, and keeps them across a reload", async () => {
 	const ann = await k.person("Ann");
-	const key = randomKey();
-	const review = await k.thingIn(k.pi, "Review", {
-		pr: {
-			repo: "o/r",
-			number: 7,
-			title: "Fix",
-			url: "https://github.com/o/r/pull/7",
-			author: "ann",
-			body: "",
-			draft: false,
-			baseRef: "main",
-			headRef: "fix",
-			baseSha: "a".repeat(40),
-			headSha: "b".repeat(40),
-			mergeBase: "c".repeat(40),
-		},
-		source: "git",
-		files: [{ path: "x.go", status: "modified", additions: 1, deletions: 1, binary: false }],
-		writer: await sha256(key),
-	});
+	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
-		await assert.rejects(() => ref.markReady!({ key }, ctx), /every patch/);
-		await assert.rejects(
-			() =>
-				ref.addPatches!(
-					{ key: randomKey(), patches: [{ path: "x.go", patch: { text: "fake", cut: false } }] },
-					ctx,
-				),
-			/opened the review/,
+		assert.equal(ref.status!.value.kind, "loading");
+		await assert.rejects(() => ref.patch!({ path: "x.go" }, ctx), /no file x\.go/);
+		assert.equal((await ref.load!(ctx)).kind, "ready");
+		assert.equal(ref.ready!.value, true);
+		assert.deepEqual(
+			ref.files!.value.map((file) => file.path),
+			["x.go"],
 		);
-		await assert.rejects(() => ref.patch!({ path: "x.go" }, ctx), /not stored/);
-		await assert.rejects(
-			() => ref.addPatches!({ key, patches: [{ path: "missing", patch: { text: "bad", cut: false } }] }, ctx),
-			/no file/,
-		);
-		await ref.addPatches!({ key, patches: [{ path: "x.go", patch: { text: "-old\n+new\n", cut: false } }] }, ctx);
-		await ref.markReady!({ key }, ctx);
-		await assert.rejects(
-			() => ref.addPatches!({ key, patches: [{ path: "x.go", patch: { text: "changed", cut: false } }] }, ctx),
-			/cannot change/,
-		);
+		await assert.rejects(() => ref.patch!({ path: "y.go" }, ctx), /no file y\.go/);
 	});
 	await k.reload();
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
-		assert.equal(ref.ready!.value, true);
-		assert.deepEqual(await ref.patch!({ path: "x.go" }, ctx), { text: "-old\n+new\n", cut: false });
+		assert.deepEqual(await ref.patch!({ path: "x.go" }, ctx), { text: PATCH, cut: false });
 	});
 	const viewer = await k.person("Viewer");
 	await k.role(k.pi, review, { kind: "person", person: viewer.person }, "viewer");
 	const granted = await k.granted(viewer, k.pi, review);
 	assert.ok(granted.includes("patch"));
-	assert.ok(!granted.includes("addPatches"));
+	assert.ok(!granted.includes("load"));
 });
 
-const PATCH =
-	"diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -10,2 +10,3 @@\n keep()\n-old(1)\n+retry(ctx, fn)\n+done()\n";
-
-/** A ready review of one file with `PATCH` stored, held by Ann (Participant) for `fn`. */
-async function withReview(fn: Parameters<KindServer<typeof ReviewKind>["holding"]>[3]) {
+it("answers a second review of the same PR head in the place as a duplicate of the first", async () => {
 	const ann = await k.person("Ann");
-	const key = randomKey();
-	const review = await k.thingIn(k.pi, "Review", {
-		pr: {
-			repo: "o/r",
-			number: 7,
-			title: "Fix",
-			url: "https://github.com/o/r/pull/7",
-			author: "ann",
-			body: "",
-			draft: false,
-			baseRef: "main",
-			headRef: "fix",
-			baseSha: "a".repeat(40),
-			headSha: "b".repeat(40),
-			mergeBase: "c".repeat(40),
-		},
-		source: "git",
-		files: [{ path: "x.go", status: "modified", additions: 2, deletions: 1, binary: false }],
-		writer: await sha256(key),
+	const first = await k.thingIn(k.pi, "First", { pr: "o/r#7" });
+	const second = await k.thingIn(k.pi, "Second", { pr: "https://github.com/o/r/pull/7" });
+	await k.holding(ann, k.pi, first, async (ref, ctx) => assert.equal((await ref.load!(ctx)).kind, "ready"));
+	await k.holding(ann, k.pi, second, async (ref, ctx) => {
+		assert.deepEqual(await ref.load!(ctx), { kind: "duplicate", of: first, notes: [] });
+		assert.equal(ref.ready!.value, false);
+	});
+});
+
+it("shows why a read failed and loads on a retry", async () => {
+	const ann = await k.person("Ann");
+	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
+	reads.push(() => {
+		throw new Error("gh pr view failed: To get started with GitHub CLI, please run: gh auth login");
 	});
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
-		await ref.addPatches!({ key, patches: [{ path: "x.go", patch: { text: PATCH, cut: false } }] }, ctx);
-		await ref.markReady!({ key }, ctx);
+		const failed = await ref.load!(ctx);
+		assert.equal(failed.kind, "failed");
+		assert.match(failed.error ?? "", /gh auth login/);
+		assert.equal(ref.status!.value.kind, "failed");
+		assert.equal((await ref.load!(ctx)).kind, "ready");
+	});
+});
+
+/** A loaded review of one file with `PATCH`, held by Ann for `fn`. */
+async function withReview(fn: Parameters<KindServer<typeof ReviewKind>["holding"]>[3]) {
+	const ann = await k.person("Ann");
+	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
+	await k.holding(ann, k.pi, review, async (ref, ctx) => {
+		await ref.load!(ctx);
 	});
 	return { ann, review, run: () => k.holding(ann, k.pi, review, fn) };
 }

@@ -6,5 +6,7 @@
 - Read GitHub PRs through local Git or the GitHub files API.
 - Store pinned snapshots and reuse a ready review of the same PR head.
 - Hide tests, lockfiles, generated files and assets, with a reason for each file.
+- Open a review from Pi's New sheet (PR link, owner/repo#n or number); the server reads it for the page and for the agent's `open` alike, one review per PR head per place.
+- Walk the person through the PR: `tour`, `go`, `highlight`, `note` (Markdown, Mermaid) and `where`; a stop bar; the person's file, lines, selection and stop in the agent's prompt.
 - Show the diff beside chat and as the review's full view: syntax colors, changed words, unified and split layouts, wrapped lines, hidden files on request.
 - Differences from `pr`'s filter: `BUILD.bazel` files are no longer hidden by default (add a hide rule); generated-code markers match without case; binary files are hidden as assets; project-specific not-a-test folder names are gone (add keep rules).

@@ -67,9 +67,6 @@ export const FILES_MAX = 10_000;
 /** At most this many characters of patches in one review, all files together. */
 export const PATCHES_MAX = 64 * 1024 * 1024;
 
-/** The opening agent's write key: random, 64 hex digits; the review keeps only its SHA-256. */
-export const WriteKey = str({ min: 64, max: 64, pattern: "^[0-9a-f]+$" });
-
 /** A file's patch is cut at a line past this many characters. */
 export const PATCH_MAX = 1024 * 1024;
 
@@ -83,14 +80,30 @@ export const PatchList = arr(obj({ path: RepoPath, patch: PatchSchema }));
 /** Where a review's diff came from: a checkout on the machine, or GitHub. */
 export const SourceSchema = oneOf("git", "github");
 
-/** What a review is made with. */
+/**
+ * What a review is made with: the PR (a URL, `owner/repo#n`, or a number in the folder's repository), and where to
+ * read it: a machine (none: the place's This device) and a folder on it (none: the place's folder there).
+ */
 export const ReviewInput = obj({
-	pr: PullRequestSchema,
-	files: arr(ReviewFileSchema, { max: FILES_MAX }),
-	source: SourceSchema,
-	/** The SHA-256 of the write key of the agent that opens the review: only it stores the patches. */
-	writer: WriteKey,
+	pr: str({ min: 1, max: 500 }),
+	machine: opt(str({ min: 1, max: 200 })),
+	folder: opt(str({ min: 1, max: 4096 })),
 });
+export type ReviewInputRecord = Static<typeof ReviewInput>;
+
+/**
+ * How a review stands: loading (`step` says what it does now), ready, failed (`error`: why, in words), or a duplicate of
+ * review `of` (the same PR at the same head, already in the place). `notes`: what the reader should know (a fallback
+ * to GitHub, and why).
+ */
+export const StatusSchema = obj({
+	kind: oneOf("loading", "ready", "failed", "duplicate"),
+	step: opt(str({ max: 200 })),
+	error: opt(str({ max: 4000 })),
+	of: opt(str({ max: 200 })),
+	notes: opt(arr(str({ max: 1000 }), { max: 10 })),
+});
+export type StatusRecord = Static<typeof StatusSchema>;
 
 /** A side of a diff: the merge base's file (`old`) or the head's (`new`). */
 export const SideSchema = oneOf("old", "new");
@@ -187,6 +200,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		files: arr(ReviewFileSchema),
 		source: SourceSchema,
 		ready: bool(),
+		status: StatusSchema,
 		tour: arr(StopSchema),
 		focus: FocusSchema,
 		notes: arr(NoteSchema),
@@ -195,10 +209,11 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
 		patch: method(obj({ path: RepoPath }), PatchSchema),
-		/** Stores patches of the review's files: the opening agent only (`key`), before it is ready, in batches. */
-		addPatches: method(obj({ key: WriteKey, patches: PatchList })),
-		/** Marks every patch stored: the opening agent only (`key`). */
-		markReady: method(obj({ key: WriteKey })),
+		/**
+		 * Reads the PR on the machine as the caller (a person needs Use there, an agent Work), stores its files and
+		 * patches, and answers how the review stands; a load under way is joined, a ready review answered at once.
+		 */
+		load: method(undefined, StatusSchema),
 		/** Writes the walkthrough, replacing it; refused for an anchor or highlight outside the review's lines. */
 		setTour: method(obj({ stops: arr(StopSchema, { max: STOPS_MAX }) })),
 		/** Points the person at stop `stop`, or at `anchor` with `highlights`; answers the focus's new `seq`. */
@@ -223,12 +238,12 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["pr", "files", "source", "ready", "patch", "tour", "focus", "notes", "people", "here"],
+			gives: ["pr", "files", "source", "ready", "status", "patch", "tour", "focus", "notes", "people", "here"],
 			atLeast: viewer,
 		},
 		write: {
 			label: messages.message("tickWrite"),
-			gives: ["read", "addPatches", "markReady", "setTour", "go", "highlight", "note"],
+			gives: ["read", "load", "setTour", "go", "highlight", "note"],
 			atLeast: participant,
 		},
 	},

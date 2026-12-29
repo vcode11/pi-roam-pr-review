@@ -4,21 +4,36 @@
 // is the person's (a stored page slot); split falls back to unified where the view is too narrow for two columns.
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { IconButton, Link, SegmentedControl, Text, Tooltip } from "@earendil-works/elanor-react";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { Button, IconButton, Link, SegmentedControl, Text, Tooltip } from "@earendil-works/elanor-react";
+import type { Context, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	ChevronLeftIcon,
 	ChevronRightIcon,
+	ErrorLine,
 	ExpandMoreIcon,
+	type Held,
+	NotAvailable,
 	OpenInNewIcon,
 	type ThingViewProps,
+	useAction,
+	useLinks,
 	useMessages,
 	usePageSlot,
+	useThing,
+	useWorkspace,
 	ViewAgendaIcon,
 	ViewColumn2Icon,
 } from "@earendil-works/pi-roam/v1/web";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HighlightRecord, NoteRecord, ReviewFileRecord, ReviewKind, StopRecord, ViewRecord } from "./contract.ts";
+import {
+	type HighlightRecord,
+	type NoteRecord,
+	type ReviewFileRecord,
+	type ReviewId,
+	ReviewKind,
+	type StopRecord,
+	type ViewRecord,
+} from "./contract.ts";
 import { FileSection, type LoadPatch, PathText, type SectionTarget } from "./file-section.tsx";
 import { useLiveView } from "./live-state.ts";
 import { messages } from "./messages.ts";
@@ -28,10 +43,108 @@ import styles from "./review.module.css";
 /** Below this width (CSS pixels) the view draws unified whatever the person chose. */
 const SPLIT_MIN_WIDTH = 760;
 
-export type ReviewRead = ["pr", "files", "ready", "tour", "focus", "notes"];
+/** What the view reads: whether the review is ready; the ready review holds the rest itself. */
+export type ReviewRead = ["status", "ready"];
 
-export function ReviewScreen({ held, thing }: ThingViewProps<typeof ReviewKind, ReviewRead>) {
-	const { pr, files, ready, tour, focus, notes } = held.data;
+const READY_READ = ["pr", "files", "status", "tour", "focus", "notes"] as const;
+
+export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
+	const { status, ready } = props.held.data;
+	if (status.kind === "ready" && ready) return <ReadyHold thing={props.thing} workspace={props.workspace} />;
+	return <ReviewLoad {...props} />;
+}
+
+function ReadyHold({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ReviewId }) {
+	const hold = useThing(ReviewKind, workspace, thing, READY_READ);
+	switch (hold.kind) {
+		case "loading":
+			return null;
+		case "unavailable":
+			return <NotAvailable />;
+		case "failed":
+			return <ErrorLine text={hold.error} />;
+		case "ready":
+			return <ReadyReview held={hold.held} thing={thing} />;
+	}
+}
+
+/** A review not ready: its load's progress (started here by a reader who may), its failure with Retry, or a duplicate. */
+function ReviewLoad({ held, thing, workspace }: ThingViewProps<typeof ReviewKind, ReviewRead>) {
+	const { status } = held.data;
+	const { t } = useMessages(messages);
+	const load = held.can.write?.load;
+	const action = useAction(held);
+	const started = useRef(false);
+	useEffect(() => {
+		if (status.kind !== "loading" || load === undefined || started.current) return;
+		started.current = true;
+		void action.overlap((ctx) => load(ctx));
+	}, [status.kind, load, action]);
+	const links = useLinks();
+	const place = useWorkspace(workspace, NO_READ);
+	const remove = place.kind === "ready" ? place.held.can.move?.removeThing : undefined;
+	const moved = useRef(false);
+	useEffect(() => {
+		if (status.kind !== "duplicate" || status.of === undefined || moved.current) return;
+		moved.current = true;
+		links.open({ kind: "thing", workspace, thing: status.of as ThingId });
+		if (remove !== undefined) void action.overlap((ctx) => remove({ thing }, ctx));
+	}, [status, links, workspace, thing, remove, action]);
+	return (
+		<div className={styles.screen}>
+			<div className={styles.loadBox} data-review-status={status.kind}>
+				{status.kind === "loading" ? (
+					<>
+						<span aria-hidden="true" className={styles.spinner} />
+						<Text>{status.step ?? t("loading")}</Text>
+					</>
+				) : status.kind === "failed" ? (
+					<>
+						<Text className={styles.loadTitle}>{t("loadFailed")}</Text>
+						<ErrorLine text={status.error ?? ""} />
+						{load === undefined ? null : (
+							<Button
+								hierarchy="secondary"
+								onClick={() => {
+									started.current = true;
+									void action.overlap((ctx) => load(ctx));
+								}}
+							>
+								{t("retry")}
+							</Button>
+						)}
+					</>
+				) : status.kind === "duplicate" ? (
+					<>
+						<Text>{t("duplicate")}</Text>
+						{status.of === undefined ? null : (
+							<Button
+								hierarchy="secondary"
+								onClick={() => links.open({ kind: "thing", workspace, thing: status.of as ThingId })}
+							>
+								{t("openExisting")}
+							</Button>
+						)}
+					</>
+				) : (
+					<Text>{t("loading")}</Text>
+				)}
+			</div>
+		</div>
+	);
+}
+
+const NO_READ = [] as const;
+
+function ReadyReview({
+	held,
+	thing,
+}: {
+	readonly held: Held<(typeof ReviewKind)["contract"], typeof READY_READ>;
+	readonly thing: ReviewId;
+}) {
+	const { pr, files, tour, focus, notes, status } = held.data;
+	const ready = true;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
 	const [request, setRequest] = usePageSlot(LineRequest, thing);
@@ -130,6 +243,11 @@ export function ReviewScreen({ held, thing }: ThingViewProps<typeof ReviewKind, 
 					{wide ? <LayoutSwitch layout={chosen} onLayout={setChosen} /> : null}
 				</div>
 				{ready ? null : <Text className={styles.note}>{t("loading")}</Text>}
+				{(status.notes ?? []).map((note) => (
+					<Text className={styles.note} key={note}>
+						{note}
+					</Text>
+				))}
 			</header>
 			{tour.length > 0 ? <StopBar onStop={goToStop} stop={stop} stops={tour} /> : null}
 			{ready ? (

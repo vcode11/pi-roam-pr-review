@@ -10,6 +10,7 @@ import {
 	invalid,
 	method,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	str,
 } from "@earendil-works/pi-roam/v1";
@@ -27,8 +28,13 @@ export const PatchesStore = reviewsPlugin.local("patches", {
 		add: method(obj({ review: ReviewId, patches: PatchList }), obj({ count: int(), chars: int() })),
 		/** How many patches review `review` has stored, and their size. */
 		stored: method(obj({ review: ReviewId }), obj({ count: int(), chars: int() })),
-		/** Removes review `review`'s patches. Safe to repeat. */
+		/** Removes review `review`'s patches and its place in the head index. Safe to repeat. */
 		clear: method(obj({ review: ReviewId })),
+		/**
+		 * Gives review `review` the PR head `head` in `workspace`; answers the review that has it already (none: it is
+		 * `review`'s now). One review per PR head per place.
+		 */
+		claimHead: method(obj({ workspace: str(), head: str(), review: ReviewId }), obj({ of: opt(ReviewId) })),
 	},
 });
 
@@ -36,6 +42,13 @@ const Patches = reviewsPlugin.table("patches", {
 	version: 1,
 	columns: { review: ReviewId, path: str(), text: str(), cut: bool() },
 	key: ["review", "path"],
+});
+
+/** Which review holds each PR head (`owner/repo#n@sha`, lower case) in each place. */
+const Heads = reviewsPlugin.table("heads", {
+	version: 1,
+	columns: { workspace: str(), head: str(), review: ReviewId },
+	key: ["workspace", "head"],
 });
 
 const Totals = reviewsPlugin.table("totals", {
@@ -49,6 +62,7 @@ export function servePatches(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PatchesStore, (_params, self) => {
 		const patches = self.table(Patches);
 		const totals = self.table(Totals);
+		const heads = self.table(Heads);
 		return {
 			read: ({ review, path }, ctx) =>
 				self.tx(async (tx) => {
@@ -87,7 +101,15 @@ export function servePatches(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					tx.deleteWhere(patches, (row) => eq(row.review, review));
 					tx.delete(totals, { review });
+					tx.deleteWhere(heads, (row) => eq(row.review, review));
 					return null;
+				}, ctx),
+			claimHead: ({ workspace, head, review }, ctx) =>
+				self.tx(async (tx) => {
+					const held = await tx.get(heads, { workspace, head });
+					if (held !== undefined && held.review !== review) return { of: held.review };
+					tx.put(heads, { workspace, head, review });
+					return {};
 				}, ctx),
 		};
 	});

@@ -1,5 +1,6 @@
-// The review kind on the server: the PR and its files as given at making, and the patches the opening agent stores
-// after (`PatchesStore`), gated by its write key. The things layer admits callers to the rest.
+// The review kind on the server: what to read, kept at making; the PR, its files and patches (`PatchesStore`) once
+// `load` read them on the machine (`load.ts`); the walkthrough, the agent's focus and notes, and each person's view.
+// The things layer admits callers.
 
 import {
 	arr,
@@ -7,9 +8,10 @@ import {
 	type Ctx,
 	callerKeyOf,
 	defineFacet,
-	forbidden,
 	invalid,
 	map,
+	obj,
+	opt,
 	type PiRoamPrincipal,
 	str,
 } from "@earendil-works/pi-roam/v1";
@@ -28,9 +30,11 @@ import {
 	ReviewFileSchema,
 	ReviewKind,
 	SourceSchema,
+	type StatusRecord,
+	StatusSchema,
 	StopSchema,
 } from "./contract.ts";
-import { sha256 } from "./key.ts";
+import { loadReview, machinesFor, type ReadPullRequest } from "./load.ts";
 import { reviewsPlugin } from "./plugin.ts";
 import { PatchesStore, servePatches } from "./store.ts";
 
@@ -57,7 +61,19 @@ const Pr = reviewsPlugin.thingValue(ReviewKind, "pr", {
 const Files = reviewsPlugin.thingValue(ReviewKind, "files", { version: 1, schema: arr(ReviewFileSchema), empty: [] });
 const Source = reviewsPlugin.thingValue(ReviewKind, "source", { version: 1, schema: SourceSchema, empty: "git" });
 const Ready = reviewsPlugin.thingValue(ReviewKind, "ready", { version: 1, schema: bool(), empty: false });
-const Writer = reviewsPlugin.thingValue(ReviewKind, "writer", { version: 1, schema: str(), empty: "" });
+const Request = reviewsPlugin.thingValue(ReviewKind, "request", {
+	version: 1,
+	schema: obj({ pr: str(), machine: opt(str()), folder: opt(str()) }),
+	empty: { pr: "" },
+});
+const Status = reviewsPlugin.thingValue(ReviewKind, "status", {
+	version: 1,
+	schema: StatusSchema,
+	empty: { kind: "ready" },
+});
+
+/** Loads under way on this server, by review: a second caller joins the first. */
+const loading = new Map<string, Promise<StatusRecord>>();
 const Tour = reviewsPlugin.thingValue(ReviewKind, "tour", { version: 1, schema: arr(StopSchema), empty: [] });
 const Focus = reviewsPlugin.thingValue(ReviewKind, "focus", {
 	version: 1,
@@ -67,11 +83,23 @@ const Focus = reviewsPlugin.thingValue(ReviewKind, "focus", {
 const Notes = reviewsPlugin.thingValue(ReviewKind, "notes", { version: 1, schema: arr(NoteSchema), empty: [] });
 const People = reviewsPlugin.thingValue(ReviewKind, "people", { version: 1, schema: map(PersonViewSchema), empty: {} });
 
-export default defineFacet((host) => {
+/** What the review server may be given instead of the real thing (tests). */
+export type ReviewServerDeps = { readonly read?: ReadPullRequest };
+
+export default defineFacet((host) => serveReviews(host));
+
+/** Serves the review kind and its patches on `host`. */
+export function serveReviews(
+	host: Parameters<Parameters<typeof defineFacet>[0]>[0],
+	deps: ReviewServerDeps = {},
+): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Writer, Tour, Focus, Notes, People],
-		implement: ({ thing, self, caller }) => {
+		values: [Pr, Files, Source, Ready, Request, Status, Tour, Focus, Notes, People],
+		implement: ({ thing, self, caller, workspace }) => {
+			const request = Request.at(self, thing);
+			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
+			const status = Status.at(self, thing);
 			const tour = Tour.at(self, thing);
 			const focus = Focus.at(self, thing);
 			const notes = Notes.at(self, thing);
@@ -80,17 +108,11 @@ export default defineFacet((host) => {
 			const files = Files.at(self, thing);
 			const source = Source.at(self, thing);
 			const ready = Ready.at(self, thing);
-			const writer = Writer.at(self, thing);
 			const store = self.get(PatchesStore, {});
 			let paths: ReadonlySet<string> | undefined;
 			const has = (path: string) => {
 				paths ??= new Set(files.value.value.map((file) => file.path));
 				return paths.has(path);
-			};
-			const mayWrite = async (key: string) => {
-				if (ready.value.value) throw invalid("args", "A ready review cannot change.");
-				if (writer.value.value === "" || (await sha256(key)) !== writer.value.value)
-					throw forbidden("Only the agent that opened the review stores its patches.");
 			};
 			const indexes = new Map<string, Promise<LineIndex>>();
 			const indexOf = (path: string, ctx: Ctx<PiRoamPrincipal>) => {
@@ -204,35 +226,53 @@ export default defineFacet((host) => {
 				files: () => files.value,
 				source: () => source.value,
 				ready: () => ready.value,
+				status: () => status.value,
+				load: async (ctx) => {
+					const now = status.value.value;
+					if (now.kind === "ready" || now.kind === "duplicate") return now;
+					let pending = loading.get(thing);
+					if (pending === undefined) {
+						pending = loadReview(
+							{
+								thing,
+								workspace,
+								caller,
+								self,
+								input: request.value.value,
+								store,
+								...(deps.read === undefined ? {} : { read: deps.read }),
+								...(machines === undefined ? {} : { machines }),
+								status: async (next, at) => {
+									await status.update(() => next, at);
+								},
+								write: async ({ pr: read, files: list, source: from }, at) => {
+									paths = undefined;
+									await pr.update(() => read, at);
+									await files.update(() => list, at);
+									await source.update(() => from, at);
+									await ready.update(() => true, at);
+								},
+							},
+							ctx,
+						).finally(() => loading.delete(thing));
+						loading.set(thing, pending);
+					}
+					return pending;
+				},
 				patch: async ({ path }, ctx) => {
 					if (!has(path)) throw invalid("args", `The review has no file ${path}.`);
 					return store.read({ review: thing, path }, ctx);
 				},
-				addPatches: async ({ key, patches }, ctx) => {
-					await mayWrite(key);
-					for (const { path } of patches) if (!has(path)) throw invalid("args", `The review has no file ${path}.`);
-					await store.add({ review: thing, patches }, ctx);
-					return null;
-				},
-				markReady: async ({ key }, ctx) => {
-					await mayWrite(key);
-					const { count } = await store.stored({ review: thing }, ctx);
-					if (count !== files.value.value.length)
-						throw invalid("args", "Store every patch before marking the review ready.");
-					await ready.update(() => true, ctx);
-					return null;
-				},
 			};
 		},
+		/** A new review keeps what to read; its first holder with Write loads it (`load`). */
 		making: async ({ thing, input }, ctx) => {
-			await Pr.start(thing, input.pr, ctx);
-			await Files.start(thing, input.files, ctx);
-			await Source.start(thing, input.source, ctx);
-			await Writer.start(thing, input.writer, ctx);
+			await Request.start(thing, input, ctx);
+			await Status.start(thing, { kind: "loading", step: "Waiting to read the pull request…" }, ctx);
 		},
 		/** Its patches go with it. The things layer may run this again; `clear` is safe to repeat. */
 		deleted: async (thing, ctx) => {
 			await (await ctx.get(PatchesStore, {})).clear({ review: thing }, ctx);
 		},
 	});
-});
+}

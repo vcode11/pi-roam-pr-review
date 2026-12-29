@@ -18,6 +18,12 @@ A checkout matches when any of its remotes is the PR's repository on GitHub (for
 
 Limits: 10,000 files from a checkout, 3,000 from GitHub's API, 1,048,576 characters per stored patch and 64 MiB of patches per review. GitHub leaves out the patch of a large or binary file and does not say which; a missing patch on a changed file has `cut: true`. Reviews remain readable without the checkout. Only the agent that opened a review can store its patches, and a ready review cannot change. When storing fails, the plugin removes the new review if the agents may.
 
+## Open a review from the page
+
+In a session, use **+ (Add a view) → New… → PR review**. Give the pull request (a link, `owner/repo#123`, or a number in the checkout's repository) and, optionally, a checkout folder. Empty: the session's folder on its This device. The pane opens at once and shows the progress; the server reads the PR with your Use of the machine. On failure it shows gh's or git's words with Try again. If the same PR head is open in that place already, the existing review opens instead.
+
+The agent's `open` makes the same kind of review: the server reads it with the agents' Work on the machine, in the conversation's folder or `folder`.
+
 ## The filter
 
 The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the head's root `.gitattributes`; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule. Keep and hide rules come with the configuration file in a later version.
