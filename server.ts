@@ -35,6 +35,7 @@ import {
 	type MarkRecord,
 	MarkSchema,
 	NOTES_MAX,
+	type NoteRecord,
 	NoteSchema,
 	PullRequestSchema,
 	ReviewFileSchema,
@@ -85,9 +86,11 @@ const Session = reviewsPlugin.thingValue(ReviewKind, "session", { version: 1, sc
 /** Who made the review (a caller key: `person:…` or `worker:…`); none for one made by server code. */
 const Maker = reviewsPlugin.thingValue(ReviewKind, "maker", { version: 1, schema: str(), empty: "" });
 const Status = reviewsPlugin.thingValue(ReviewKind, "status", {
-	version: 1,
+	version: 2,
 	schema: StatusSchema,
 	empty: { kind: "ready" },
+	// Version 2 added the optional load stage: a stored status reads as it was.
+	migrate: (old) => old as StatusRecord,
 });
 
 /** Loads under way on this server, by review: a second caller joins the first. */
@@ -98,7 +101,13 @@ const Focus = reviewsPlugin.thingValue(ReviewKind, "focus", {
 	schema: FocusSchema,
 	empty: { seq: 0, highlights: [] },
 });
-const Notes = reviewsPlugin.thingValue(ReviewKind, "notes", { version: 1, schema: arr(NoteSchema), empty: [] });
+const Notes = reviewsPlugin.thingValue(ReviewKind, "notes", {
+	version: 2,
+	schema: arr(NoteSchema),
+	empty: [],
+	// Version 2 added the optional tone: stored notes read as they were.
+	migrate: (old) => old as NoteRecord[],
+});
 const Settings = reviewsPlugin.thingValue(ReviewKind, "settings", {
 	version: 1,
 	schema: SettingsSchema,
@@ -109,9 +118,11 @@ const Stored = reviewsPlugin.thingValue(ReviewKind, "stored", { version: 1, sche
 /** Whether the agent said more stops follow the ones written. */
 const TourMore = reviewsPlugin.thingValue(ReviewKind, "tour-more", { version: 1, schema: bool(), empty: false });
 const Comments = reviewsPlugin.thingValue(ReviewKind, "comments", {
-	version: 1,
+	version: 2,
 	schema: arr(CommentSchema),
 	empty: [],
+	// Version 2 bounds a body at 4,000 characters: a longer stored one is cut there.
+	migrate: (old) => (old as CommentRecord[]).map((each) => ({ ...each, body: each.body.slice(0, 4000) })),
 });
 const Marks = reviewsPlugin.thingValue(ReviewKind, "marks", { version: 1, schema: arr(MarkSchema), empty: [] });
 
