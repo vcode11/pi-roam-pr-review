@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ReviewKind } from "../contract.ts";
+import { randomKey, sha256 } from "../key.ts";
 import { reviewsPlugin } from "../plugin.ts";
 import server from "../server.ts";
 
@@ -17,8 +18,9 @@ beforeEach(async () => {
 });
 afterEach(() => k.close());
 
-it("refuses incomplete snapshots and writes after readiness, and retains patches across reload", async () => {
+it("refuses incomplete snapshots, writes without the opening key or after readiness, and retains patches across reload", async () => {
 	const ann = await k.person("Ann");
+	const key = randomKey();
 	const review = await k.thingIn(k.pi, "Review", {
 		pr: {
 			repo: "o/r",
@@ -36,18 +38,27 @@ it("refuses incomplete snapshots and writes after readiness, and retains patches
 		},
 		source: "git",
 		files: [{ path: "x.go", status: "modified", additions: 1, deletions: 1, binary: false }],
+		writer: await sha256(key),
 	});
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
-		await assert.rejects(() => ref.markReady!(ctx), /every patch/);
+		await assert.rejects(() => ref.markReady!({ key }, ctx), /every patch/);
+		await assert.rejects(
+			() =>
+				ref.addPatches!(
+					{ key: randomKey(), patches: [{ path: "x.go", patch: { text: "fake", cut: false } }] },
+					ctx,
+				),
+			/opened the review/,
+		);
 		await assert.rejects(() => ref.patch!({ path: "x.go" }, ctx), /not stored/);
 		await assert.rejects(
-			() => ref.addPatches!({ patches: [{ path: "missing", patch: { text: "bad", cut: false } }] }, ctx),
+			() => ref.addPatches!({ key, patches: [{ path: "missing", patch: { text: "bad", cut: false } }] }, ctx),
 			/no file/,
 		);
-		await ref.addPatches!({ patches: [{ path: "x.go", patch: { text: "-old\n+new\n", cut: false } }] }, ctx);
-		await ref.markReady!(ctx);
+		await ref.addPatches!({ key, patches: [{ path: "x.go", patch: { text: "-old\n+new\n", cut: false } }] }, ctx);
+		await ref.markReady!({ key }, ctx);
 		await assert.rejects(
-			() => ref.addPatches!({ patches: [{ path: "x.go", patch: { text: "changed", cut: false } }] }, ctx),
+			() => ref.addPatches!({ key, patches: [{ path: "x.go", patch: { text: "changed", cut: false } }] }, ctx),
 			/cannot change/,
 		);
 	});

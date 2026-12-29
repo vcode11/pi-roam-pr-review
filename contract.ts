@@ -60,8 +60,14 @@ export const ReviewFileSchema = obj({
 });
 export type ReviewFileRecord = Static<typeof ReviewFileSchema>;
 
-/** At most this many files in a review. */
-export const FILES_MAX = 3000;
+/** At most this many files in a review (GitHub's files API lists at most 3,000). */
+export const FILES_MAX = 10_000;
+
+/** At most this many characters of patches in one review, all files together. */
+export const PATCHES_MAX = 64 * 1024 * 1024;
+
+/** The opening agent's write key: random, 64 hex digits; the review keeps only its SHA-256. */
+export const WriteKey = str({ min: 64, max: 64, pattern: "^[0-9a-f]+$" });
 
 /** A file's patch is cut at a line past this many characters. */
 export const PATCH_MAX = 1024 * 1024;
@@ -69,6 +75,9 @@ export const PATCH_MAX = 1024 * 1024;
 /** One file's patch: its unified diff, cut at `PATCH_MAX` (`cut`). */
 export const PatchSchema = obj({ text: str(), cut: bool() });
 export type PatchRecord = Static<typeof PatchSchema>;
+
+/** Patches of a review's files, by path. */
+export const PatchList = arr(obj({ path: RepoPath, patch: PatchSchema }));
 
 /** Where a review's diff came from: a checkout on the machine, or GitHub. */
 export const SourceSchema = oneOf("git", "github");
@@ -78,6 +87,8 @@ export const ReviewInput = obj({
 	pr: PullRequestSchema,
 	files: arr(ReviewFileSchema, { max: FILES_MAX }),
 	source: SourceSchema,
+	/** The SHA-256 of the write key of the agent that opens the review: only it stores the patches. */
+	writer: WriteKey,
 });
 
 /** A review: the PR, its files, and whether every patch is stored. */
@@ -94,10 +105,10 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
 		patch: method(obj({ path: RepoPath }), PatchSchema),
-		/** Stores patches of the review's files (the agent that opened it, once, in batches). */
-		addPatches: method(obj({ patches: arr(obj({ path: RepoPath, patch: PatchSchema })) })),
-		/** Marks every patch stored. */
-		markReady: method(),
+		/** Stores patches of the review's files: the opening agent only (`key`), before it is ready, in batches. */
+		addPatches: method(obj({ key: WriteKey, patches: PatchList })),
+		/** Marks every patch stored: the opening agent only (`key`). */
+		markReady: method(obj({ key: WriteKey })),
 	},
 	ticks: {
 		read: {
