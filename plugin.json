@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "pr.reviews",
+	"version": "0.1.0",
+	"title": "PR review",
+	"description": "Review GitHub pull requests with an agent: a clean diff without tests and generated files, a walkthrough the agent steers stop by stop, and highlights, notes and comments shared live between the person and the agent."
+}
