@@ -24,7 +24,16 @@ import {
 	ViewAgendaIcon,
 	ViewColumn2Icon,
 } from "@earendil-works/pi-roam/v1/web";
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	type HighlightRecord,
 	type NoteRecord,
@@ -182,6 +191,10 @@ function ReadyReview({
 		[here],
 	);
 	useLiveView(root, here === undefined ? undefined : report, stop);
+	useReviewKeys(root, (step) => {
+		const next = (stop ?? -1) + step;
+		if (next >= 0 && next < tour.length) goToStop(next);
+	});
 	const layout: Layout = wide ? chosen : "unified";
 	const shown = useMemo(() => files.filter((file) => file.hidden === undefined), [files]);
 	const hidden = useMemo(() => files.filter((file) => file.hidden !== undefined), [files]);
@@ -203,11 +216,17 @@ function ReadyReview({
 	const additions = shown.reduce((sum, file) => sum + file.additions, 0);
 	const deletions = shown.reduce((sum, file) => sum + file.deletions, 0);
 	return (
-		<div className={styles.screen} data-tour={tour.length > 0 || undefined} ref={root}>
+		<div
+			className={styles.screen}
+			data-review-screen=""
+			data-tour={tour.length > 0 || undefined}
+			ref={root}
+			tabIndex={-1}
+		>
 			<header className={styles.head}>
 				<Text className={styles.title}>
 					{pr.title}
-					<span className={styles.number}> #{pr.number}</span>
+					<span className={styles.prNumber}> #{pr.number}</span>
 					<Link
 						aria-label={t("openOnGitHub")}
 						className={styles.github}
@@ -381,11 +400,14 @@ function HiddenFiles({
 /** Whether `ref`'s element is at least `min` pixels wide, followed as it resizes. */
 function useWide(ref: RefObject<HTMLElement | null>, min: number): boolean {
 	const [wide, setWide] = useState(true);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const element = ref.current;
 		if (element === null) return;
+		const width = element.getBoundingClientRect().width;
+		// No width yet (not laid out): keep the person's layout until there is one.
+		if (width > 0) setWide(width >= min);
 		const observer = new ResizeObserver(([entry]) => {
-			if (entry !== undefined) setWide(entry.contentRect.width >= min);
+			if (entry !== undefined && entry.contentRect.width > 0) setWide(entry.contentRect.width >= min);
 		});
 		observer.observe(element);
 		return () => observer.disconnect();
@@ -458,4 +480,57 @@ function StopBar({
 			)}
 		</>
 	);
+}
+
+/**
+ * The review's keys while the focus is in it (never in a field): n / p the next or previous file, ] / [ the next or
+ * previous hunk, . / , the next or previous walkthrough stop.
+ */
+function useReviewKeys(root: RefObject<HTMLElement | null>, onStop: (step: 1 | -1) => void) {
+	const stop = useEffectEvent(onStop);
+	useEffect(() => {
+		const element = root.current;
+		if (element === null) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			const target = event.target as HTMLElement | null;
+			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			const moves: Record<string, () => void> = {
+				n: () => jump(element, "[data-review-path]", 1),
+				p: () => jump(element, "[data-review-path]", -1),
+				"]": () => jump(element, "[data-hunk]", 1),
+				"[": () => jump(element, "[data-hunk]", -1),
+				".": () => stop(1),
+				",": () => stop(-1),
+			};
+			const move = moves[event.key];
+			if (move === undefined) return;
+			event.preventDefault();
+			move();
+		};
+		element.addEventListener("keydown", onKey);
+		return () => element.removeEventListener("keydown", onKey);
+	}, [root]);
+}
+
+/** Scrolls `root` to the next (or previous) element matching `selector` below the sticky bars. */
+function jump(root: HTMLElement, selector: string, step: 1 | -1) {
+	const top = root.getBoundingClientRect().top + stickyHeight(root, selector);
+	const found = [...root.querySelectorAll<HTMLElement>(selector)];
+	const target =
+		step === 1
+			? found.find((each) => each.getBoundingClientRect().top > top + 2)
+			: found.findLast((each) => each.getBoundingClientRect().top < top - 2);
+	if (target === undefined) return;
+	root.scrollBy({ top: target.getBoundingClientRect().top - top, behavior: "smooth" });
+}
+
+/** The height the sticky bars cover over `selector`'s elements: the stop bar, and for a hunk its file's head. */
+function stickyHeight(root: HTMLElement, selector: string): number {
+	const bar = root.querySelector("[data-stop-bar]")?.getBoundingClientRect().height ?? 0;
+	const fileHead =
+		selector === "[data-hunk]"
+			? (root.querySelector("[data-review-path] > header")?.getBoundingClientRect().height ?? 0)
+			: 0;
+	return bar + fileHead;
 }

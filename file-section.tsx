@@ -52,6 +52,16 @@ export const FileSection = memo(function FileSection({
 	const [open, setOpen] = useState(changed <= COLLAPSED_LINES);
 	const [forceLarge, setForceLarge] = useState(false);
 	const near = useNear();
+	const far = useFar(near.node);
+	const bodyHeight = useRef(0);
+	const measure = useCallback((node: HTMLDivElement | null) => {
+		if (node === null) return;
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry !== undefined && entry.contentRect.height > 0) bodyHeight.current = entry.contentRect.height;
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, []);
 	const wanted = eager || near.seen || target !== undefined;
 	const patch = usePatch(wanted && open ? file.path : undefined, loadPatch);
 	const text = patch.kind === "ready" ? patch.value.text : undefined;
@@ -105,8 +115,10 @@ export const FileSection = memo(function FileSection({
 					{file.deletions > 0 ? <span className={styles.removed}>−{file.deletions}</span> : null}
 				</span>
 			</header>
-			{open ? (
-				<div className={styles.fileBody}>
+			{open && far && target === undefined && bodyHeight.current > 0 ? (
+				<div className={styles.fileBody} style={{ blockSize: `${bodyHeight.current}px` }} />
+			) : open ? (
+				<div className={styles.fileBody} ref={measure}>
 					<Body
 						file={file}
 						highlights={highlights}
@@ -138,14 +150,22 @@ function Body({
 	readonly file: ReviewFileRecord;
 	readonly highlights: readonly HighlightRecord[] | undefined;
 	readonly notes: readonly NoteRecord[] | undefined;
-	readonly patch: Loaded;
+	readonly patch: Loaded & { readonly retry: () => void };
 	readonly parsed: ReturnType<typeof readPatch> | undefined;
 	readonly large: boolean;
 	readonly layout: Layout;
 	readonly onDrawLarge: () => void;
 }) {
 	const { t } = useMessages(messages);
-	if (patch.kind === "failed") return <Text className={styles.note}>{t("failed", patch.error)}</Text>;
+	if (patch.kind === "failed")
+		return (
+			<div className={styles.largeLine}>
+				<Text className={styles.note}>{t("failed", patch.error)}</Text>
+				<Button hierarchy="secondary" onClick={patch.retry}>
+					{t("retry")}
+				</Button>
+			</div>
+		);
 	if (patch.kind === "loading")
 		return <div className={styles.placeholder} style={{ minBlockSize: `${placeholderLines(file)}lh` }} />;
 	if (large)
@@ -214,10 +234,17 @@ type Loaded =
 	| { readonly kind: "failed"; readonly error: string };
 
 /** The patch of `path` (none asked while `undefined`), asked once; kept when the section closes. */
-function usePatch(path: string | undefined, load: LoadPatch): Loaded {
+function usePatch(path: string | undefined, load: LoadPatch): Loaded & { readonly retry: () => void } {
 	const action = useAction();
 	const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+	const [attempt, setAttempt] = useState(0);
 	const asked = useRef(false);
+	const retry = useCallback(() => {
+		asked.current = false;
+		setLoaded({ kind: "loading" });
+		setAttempt((count) => count + 1);
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt asks again.
 	useEffect(() => {
 		if (path === undefined || asked.current) return;
 		asked.current = true;
@@ -230,12 +257,34 @@ function usePatch(path: string | undefined, load: LoadPatch): Loaded {
 					setLoaded({ kind: "failed", error: result.error });
 				} else asked.current = false;
 			});
-	}, [path, action, load]);
-	return loaded;
+	}, [path, action, load, attempt]);
+	return useMemo(() => ({ ...loaded, retry }), [loaded, retry]);
+}
+
+/**
+ * Whether the section is more than three screens from the view now: its drawn diff then gives way to a box of its
+ * height, so a long review keeps only what is near in the page.
+ */
+function useFar(node: HTMLElement | null): boolean {
+	const [far, setFar] = useState(false);
+	useEffect(() => {
+		if (node === null) return;
+		const observer = new IntersectionObserver((entries) => setFar(!(entries.at(-1)?.isIntersecting ?? true)), {
+			root: node.closest("[data-review-screen]"),
+			rootMargin: "300% 0px",
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [node]);
+	return far;
 }
 
 /** Whether the section stayed within a screen's height of the viewport for `NEAR_MS` once. */
-function useNear(): { readonly ref: (element: HTMLElement | null) => void; readonly seen: boolean } {
+function useNear(): {
+	readonly ref: (element: HTMLElement | null) => void;
+	readonly seen: boolean;
+	readonly node: HTMLElement | null;
+} {
 	const [seen, setSeen] = useState(false);
 	const [node, setNode] = useState<HTMLElement | null>(null);
 	const ref = useCallback((element: HTMLElement | null) => setNode(element), []);
@@ -251,7 +300,7 @@ function useNear(): { readonly ref: (element: HTMLElement | null) => void; reado
 					timer = undefined;
 				}
 			},
-			{ rootMargin: "100% 0px" },
+			{ root: node.closest("[data-review-screen]"), rootMargin: "100% 0px" },
 		);
 		observer.observe(node);
 		return () => {
@@ -259,5 +308,5 @@ function useNear(): { readonly ref: (element: HTMLElement | null) => void; reado
 			clearTimeout(timer);
 		};
 	}, [node, seen]);
-	return { ref, seen };
+	return { ref, seen, node };
 }

@@ -14,6 +14,11 @@
 	color: var(--semantic-color-text-primary);
 }
 
+/* The scroll takes the focus for the review's keys; the code in it, not its frame, is what is read. */
+.screen:focus {
+	outline: none;
+}
+
 .head {
 	display: flex;
 	flex-direction: column;
@@ -28,7 +33,7 @@
 	overflow-wrap: anywhere;
 }
 
-.number {
+.prNumber {
 	color: var(--semantic-color-text-secondary);
 	font-weight: normal;
 }
@@ -64,12 +69,13 @@
 	font: var(--semantic-typography-ui-tertiary);
 }
 
+/* Base → head flows as one line of text, wrapping where it must. */
 .refs {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.5ch;
 	min-inline-size: 0;
+}
+
+.refs > * + * {
+	margin-inline-start: 0.5ch;
 }
 
 .ref {
@@ -303,6 +309,7 @@
 
 /* The diff: the code typeface; long lines wrap inside the code column, so code never goes past the view. */
 .diff {
+	--tab-width: 4ch;
 	min-inline-size: 0;
 	tab-size: 4;
 	font: var(--semantic-typography-code-secondary);
@@ -344,10 +351,22 @@
 
 /* A long line wraps in its own column: its numbers stay on the first row, its fill and gutter run down every row. */
 .code {
+	--hang: calc(var(--tabs, 0) * var(--tab-width) + var(--spaces, 0) * 1ch + 2ch);
 	min-inline-size: 0;
-	padding-inline-end: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--hang) var(--semantic-dimension-space-padding-small);
+	text-indent: calc(-1 * var(--hang));
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+/* Words for a screen reader only: whether a line was added or removed. */
+.screenReader {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
 
 .row[data-change="add"],
@@ -372,14 +391,8 @@
 	padding-inline: 1ch;
 	color: var(--semantic-color-text-secondary);
 	text-align: end;
-	opacity: 0.75;
 	-webkit-user-select: none;
 	user-select: none;
-}
-
-.row[data-change="same"] .number,
-.half[data-change="same"] .number {
-	opacity: 0.55;
 }
 
 .sign {
@@ -407,12 +420,25 @@
 
 .row[data-change="add"] .word,
 .half[data-change="add"] .word {
-	background: color-mix(in srgb, var(--semantic-color-text-positive) 26%, transparent);
+	background: light-dark(
+		color-mix(in srgb, var(--semantic-color-text-positive) 26%, transparent),
+		color-mix(in srgb, var(--semantic-color-text-positive) 45%, transparent)
+	);
 }
 
 .row[data-change="remove"] .word,
 .half[data-change="remove"] .word {
-	background: color-mix(in srgb, var(--semantic-color-text-negative) 26%, transparent);
+	background: light-dark(
+		color-mix(in srgb, var(--semantic-color-text-negative) 26%, transparent),
+		color-mix(in srgb, var(--semantic-color-text-negative) 45%, transparent)
+	);
+}
+
+/* A change of white space alone: a thin line, not a coloured block of nothing. */
+.row .word[data-space],
+.half .word[data-space] {
+	background: transparent;
+	box-shadow: inset 0 -1px 0 var(--semantic-color-text-secondary);
 }
 
 /* The agent's highlights: exact columns in three tones, an underline so they read on any fill. */
@@ -474,7 +500,7 @@
 	min-block-size: 1lh;
 	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
 	padding-inline-start: 1ch;
-	background: var(--semantic-color-background-fill-secondary-information);
+	background: var(--semantic-color-background-fill-secondary);
 	color: var(--semantic-color-text-secondary);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -485,8 +511,7 @@
 }
 
 .hunkSection {
-	color: var(--semantic-color-text-primary);
-	opacity: 0.8;
+	color: var(--semantic-color-text-secondary);
 }
 
 /* The hidden files: a quiet list after the diffs, each row opening its file's diff under it. */
@@ -553,6 +578,7 @@
 
 @container review (inline-size < 30rem) {
 	.diff {
+		--tab-width: 2ch;
 		tab-size: 2;
 	}
 

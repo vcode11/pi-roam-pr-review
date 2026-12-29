@@ -6,8 +6,14 @@
 // THIRD_PARTY_NOTICES.md).
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { CodeLines, type ShownLines, useCodeColors } from "@earendil-works/pi-roam/v1/web";
-import { type CSSProperties, memo, useCallback, useMemo, useState } from "react";
+import {
+	type CodeColors,
+	CodeLines,
+	type ShownLines,
+	useCodeColors,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { type CSSProperties, memo, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { HighlightRecord, NoteRecord } from "./contract.ts";
 import {
 	changedWords,
@@ -21,13 +27,39 @@ import {
 	splitRows,
 	type Token,
 } from "./lines.ts";
+import { messages } from "./messages.ts";
 import type { Layout } from "./page.ts";
 import styles from "./review.module.css";
 
 type Side = "old" | "new";
 
-/** The tokens of a line on a side, once colored. */
-type TokensOf = (row: LineRow, side: Side) => readonly Token[] | undefined;
+const NO_COLORS: CodeColors = { from: 0, lines: [] };
+
+/**
+ * Each side's colors as they come, kept outside React's props: a row reads its own tokens from it, so a new window of
+ * colors renders only the rows whose tokens changed, never every block of the file.
+ */
+class ColorStore {
+	#colors: { readonly old: CodeColors; readonly new: CodeColors } = { old: NO_COLORS, new: NO_COLORS };
+	readonly #listeners = new Set<() => void>();
+	readonly subscribe = (listener: () => void) => {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	};
+	set(old: CodeColors, added: CodeColors): void {
+		this.#colors = { old, new: added };
+		for (const listener of this.#listeners) listener();
+	}
+	/** The tokens of `row` on `side`, once colored. */
+	tokens(row: LineRow, side: Side): readonly Token[] | undefined {
+		const colors = this.#colors[side];
+		const index = side === "old" ? row.oldIndex : row.newIndex;
+		return index === undefined ? undefined : colors.lines[index - colors.from];
+	}
+}
+
+/** Words the rows say to a screen reader and in titles. */
+type Labels = { readonly added: string; readonly removed: string; readonly noNewline: string };
 
 /** A file's rows drawn in `layout`, colored as `language`. */
 export const DiffBody = memo(function DiffBody({
@@ -71,13 +103,12 @@ export const DiffBody = memo(function DiffBody({
 	const newCode = useMemo(() => patch.new.join("\n"), [patch]);
 	const oldColors = useCodeColors(oldCode, language, shownOnSide(rows, split, "oldIndex", shown));
 	const newColors = useCodeColors(newCode, language, shownOnSide(rows, split, "newIndex", shown));
-	const tokensOf = useCallback<TokensOf>(
-		(row, side) => {
-			const colors = side === "old" ? oldColors : newColors;
-			const index = side === "old" ? row.oldIndex : row.newIndex;
-			return index === undefined ? undefined : colors.lines[index - colors.from];
-		},
-		[oldColors, newColors],
+	const [store] = useState(() => new ColorStore());
+	useLayoutEffect(() => store.set(oldColors, newColors), [store, oldColors, newColors]);
+	const { t } = useMessages(messages);
+	const labels = useMemo<Labels>(
+		() => ({ added: t("addedLine"), removed: t("removedLine"), noNewline: t("noNewline") }),
+		[t],
 	);
 	const line = useCallback(
 		(index: number) => {
@@ -86,7 +117,7 @@ export const DiffBody = memo(function DiffBody({
 				if (each.kind === "hunk") return <Hunk row={each} />;
 				return (
 					<>
-						<UnifiedLine marksAt={marksAt} row={each} tokensOf={tokensOf} words={words.get(index)} />
+						<UnifiedLine labels={labels} marksAt={marksAt} row={each} store={store} words={words.get(index)} />
 						<Notes notes={notesUnder(notesAt, [each])} />
 					</>
 				);
@@ -101,12 +132,12 @@ export const DiffBody = memo(function DiffBody({
 					: [];
 			return (
 				<>
-					<SplitLine marksAt={marksAt} pair={pair} rows={rows} tokensOf={tokensOf} words={words} />
+					<SplitLine labels={labels} marksAt={marksAt} pair={pair} rows={rows} store={store} words={words} />
 					<Notes notes={under} />
 				</>
 			);
 		},
-		[rows, split, tokensOf, words, marksAt, notesAt],
+		[rows, split, store, labels, words, marksAt, notesAt],
 	);
 	const digits = useMemo(() => String(maxLine(rows)).length, [rows]);
 	return (
@@ -121,7 +152,6 @@ export const DiffBody = memo(function DiffBody({
 	);
 });
 
-const NO_COLORS = { from: 0, lines: [] };
 const NONE: readonly HighlightRecord[] = [];
 const NO_NOTES: readonly NoteRecord[] = [];
 
@@ -162,7 +192,7 @@ const SIGN = { same: " ", add: "+", remove: "−" } as const;
 function Hunk({ row }: { readonly row: HunkRow }) {
 	return (
 		<div className={styles.hunk} data-hunk="">
-			<span className={styles.hunkRange}>{`@@ −${row.oldStart} +${row.newStart} @@`}</span>
+			<span className={styles.hunkRange}>{`@@ -${row.oldStart} +${row.newStart} @@`}</span>
 			{row.section === "" ? null : <span className={styles.hunkSection}>{row.section}</span>}
 		</div>
 	);
@@ -170,12 +200,14 @@ function Hunk({ row }: { readonly row: HunkRow }) {
 
 function UnifiedLine({
 	row,
-	tokensOf,
+	store,
+	labels,
 	words,
 	marksAt,
 }: {
 	readonly row: LineRow;
-	readonly tokensOf: TokensOf;
+	readonly store: ColorStore;
+	readonly labels: Labels;
 	readonly words: Ranges | undefined;
 	readonly marksAt: MarksAt;
 }) {
@@ -188,7 +220,7 @@ function UnifiedLine({
 			<span aria-hidden="true" className={styles.sign}>
 				{SIGN[row.change]}
 			</span>
-			<Code marks={marks} row={row} tokens={tokensOf(row, side)} words={words} />
+			<Code labels={labels} marks={marks} row={row} side={side} store={store} words={words} />
 		</div>
 	);
 }
@@ -196,13 +228,15 @@ function UnifiedLine({
 function SplitLine({
 	pair,
 	rows,
-	tokensOf,
+	store,
+	labels,
 	words,
 	marksAt,
 }: {
 	readonly pair: SplitRow;
 	readonly rows: readonly (HunkRow | LineRow)[];
-	readonly tokensOf: TokensOf;
+	readonly store: ColorStore;
+	readonly labels: Labels;
 	readonly words: ReadonlyMap<number, Ranges>;
 	readonly marksAt: MarksAt;
 }) {
@@ -223,9 +257,11 @@ function SplitLine({
 					{SIGN[row.change]}
 				</span>
 				<Code
+					labels={labels}
 					marks={marksOf(marksAt, row, side)}
 					row={row}
-					tokens={tokensOf(row, side)}
+					side={side}
+					store={store}
 					words={pair.left === pair.right ? undefined : words.get(index!)}
 				/>
 			</div>
@@ -249,24 +285,35 @@ function LineNumber({ value }: { readonly value: number | undefined }) {
 
 function Code({
 	row,
-	tokens,
+	side,
+	store,
+	labels,
 	words,
 	marks,
 }: {
 	readonly row: LineRow;
-	readonly tokens: readonly Token[] | undefined;
+	readonly side: Side;
+	readonly store: ColorStore;
+	readonly labels: Labels;
 	readonly words: Ranges | undefined;
 	readonly marks: readonly Mark[] | undefined;
 }) {
+	const tokens = useSyncExternalStore(store.subscribe, () => store.tokens(row, side));
 	const parts = useMemo(() => pieces(row.text, tokens, words, marks), [row.text, tokens, words, marks]);
+	const indent = useMemo(() => indentOf(row.text), [row.text]);
 	return (
-		<span className={styles.code} data-code="">
+		<span className={styles.code} data-code="" style={indent}>
+			{row.change === "same" ? null : (
+				<span className={styles.screenReader}>{row.change === "add" ? labels.added : labels.removed}</span>
+			)}
 			{parts.map((part) => {
 				const style = part.color === undefined ? undefined : { color: part.color };
+				const space = part.word && part.text.trim() === "" ? "" : undefined;
 				if (part.tone !== undefined)
 					return (
 						<mark
 							className={styles.highlight}
+							data-space={space}
 							data-tone={part.tone}
 							data-word={part.word || undefined}
 							key={part.at}
@@ -276,7 +323,7 @@ function Code({
 						</mark>
 					);
 				return part.word ? (
-					<mark className={styles.word} key={part.at} style={style}>
+					<mark className={styles.word} data-space={space} key={part.at} style={style}>
 						{part.text}
 					</mark>
 				) : (
@@ -285,9 +332,21 @@ function Code({
 					</span>
 				);
 			})}
-			{row.noNewline ? <span className={styles.noNewline} title="No newline at end of file" /> : null}
+			{row.noNewline ? <span className={styles.noNewline} title={labels.noNewline} /> : null}
 		</span>
 	);
+}
+
+/** A line's leading tabs and spaces, so a wrapped line's next rows hang under its own indent. */
+function indentOf(text: string): CSSProperties | undefined {
+	let tabs = 0;
+	let spaces = 0;
+	for (const char of text) {
+		if (char === "\t") tabs++;
+		else if (char === " ") spaces++;
+		else break;
+	}
+	return { "--tabs": tabs, "--spaces": spaces } as CSSProperties;
 }
 
 /** The lines of a side's code that the drawn rows `shown` hold, for that side's colors. */
