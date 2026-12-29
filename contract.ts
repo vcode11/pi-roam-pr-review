@@ -8,6 +8,7 @@ import {
 	editor,
 	type IdOf,
 	int,
+	map,
 	method,
 	obj,
 	oneOf,
@@ -91,6 +92,91 @@ export const ReviewInput = obj({
 	writer: WriteKey,
 });
 
+/** A side of a diff: the merge base's file (`old`) or the head's (`new`). */
+export const SideSchema = oneOf("old", "new");
+
+/** Lines `line` to `endLine` (both included; one line without it) of a file's side in the review's patch. */
+export const AnchorSchema = obj({
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	endLine: opt(int({ min: 1 })),
+});
+export type AnchorRecord = Static<typeof AnchorSchema>;
+
+/** How a highlight reads: what the stop is about, a risk, or context. */
+export const ToneSchema = oneOf("focus", "risk", "info");
+
+/** Columns `start` to `end` (0-based UTF-16, `end` excluded) of one line of a file's side. */
+export const HighlightSchema = obj({
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	start: int({ min: 0 }),
+	end: int({ min: 1 }),
+	tone: ToneSchema,
+});
+export type HighlightRecord = Static<typeof HighlightSchema>;
+
+/** A stop of the walkthrough: a title, where it is (none: a stop that only explains), its highlights, a note. */
+export const StopSchema = obj({
+	title: str({ min: 1, max: 200 }),
+	anchor: opt(AnchorSchema),
+	highlights: arr(HighlightSchema, { max: 6 }),
+	note: opt(str({ max: 16_384 })),
+});
+export type StopRecord = Static<typeof StopSchema>;
+
+/** At most this many stops in a walkthrough. */
+export const STOPS_MAX = 40;
+
+/** Where the agent points the person now: a stop (0-based) or an anchor, its highlights; `seq` rises with each `go`. */
+export const FocusSchema = obj({
+	seq: int({ min: 0 }),
+	stop: opt(int({ min: 0 })),
+	anchor: opt(AnchorSchema),
+	highlights: arr(HighlightSchema, { max: 40 }),
+});
+export type FocusRecord = Static<typeof FocusSchema>;
+
+/** An agent's note under lines: Markdown (Mermaid diagrams draw). */
+export const NoteSchema = obj({
+	id: str({ min: 1, max: 40 }),
+	anchor: AnchorSchema,
+	markdown: str({ min: 1, max: 16_384 }),
+});
+export type NoteRecord = Static<typeof NoteSchema>;
+
+/** At most this many notes in a review. */
+export const NOTES_MAX = 100;
+
+/** What a person selected: lines of one side, with columns and the text when it is within one line. */
+export const SelectionSchema = obj({
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	endLine: int({ min: 1 }),
+	start: opt(int({ min: 0 })),
+	end: opt(int({ min: 0 })),
+	text: str({ max: 2000 }),
+});
+export type SelectionRecord = Static<typeof SelectionSchema>;
+
+/** A person's live view: the file and lines on screen, the selection, the stop they are at. */
+export const ViewSchema = obj({
+	path: opt(RepoPath),
+	side: opt(SideSchema),
+	from: opt(int({ min: 1 })),
+	to: opt(int({ min: 1 })),
+	selection: opt(SelectionSchema),
+	stop: opt(int({ min: 0 })),
+});
+export type ViewRecord = Static<typeof ViewSchema>;
+
+/** A person's view as kept: their name and when they last reported it. */
+export const PersonViewSchema = obj({ name: str({ max: 200 }), at: int({ min: 0 }), view: ViewSchema });
+export type PersonViewRecord = Static<typeof PersonViewSchema>;
+
 /** A review: the PR, its files, and whether every patch is stored. */
 export const ReviewKind = reviewsPlugin.thing("review", {
 	version: 1,
@@ -101,6 +187,10 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		files: arr(ReviewFileSchema),
 		source: SourceSchema,
 		ready: bool(),
+		tour: arr(StopSchema),
+		focus: FocusSchema,
+		notes: arr(NoteSchema),
+		people: map(PersonViewSchema),
 	},
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
@@ -109,14 +199,38 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		addPatches: method(obj({ key: WriteKey, patches: PatchList })),
 		/** Marks every patch stored: the opening agent only (`key`). */
 		markReady: method(obj({ key: WriteKey })),
+		/** Writes the walkthrough, replacing it; refused for an anchor or highlight outside the review's lines. */
+		setTour: method(obj({ stops: arr(StopSchema, { max: STOPS_MAX }) })),
+		/** Points the person at stop `stop`, or at `anchor` with `highlights`; answers the focus's new `seq`. */
+		go: method(
+			obj({
+				stop: opt(int({ min: 0 })),
+				anchor: opt(AnchorSchema),
+				highlights: opt(arr(HighlightSchema, { max: 40 })),
+			}),
+			int(),
+		),
+		/** Shows `highlights` without moving the person's view (they replace the focus's highlights). */
+		highlight: method(obj({ highlights: arr(HighlightSchema, { max: 40 }) })),
+		/** Adds a note under `anchor` (answers its id), or removes note `remove`. */
+		note: method(
+			obj({ anchor: opt(AnchorSchema), markdown: opt(str({ min: 1, max: 16_384 })), remove: opt(str()) }),
+			str(),
+		),
+		/** The calling person's live view, at most about once a second. */
+		here: method(obj({ view: ViewSchema })),
 	},
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["pr", "files", "source", "ready", "patch"],
+			gives: ["pr", "files", "source", "ready", "patch", "tour", "focus", "notes", "people", "here"],
 			atLeast: viewer,
 		},
-		write: { label: messages.message("tickWrite"), gives: ["read", "addPatches", "markReady"], atLeast: participant },
+		write: {
+			label: messages.message("tickWrite"),
+			gives: ["read", "addPatches", "markReady", "setTour", "go", "highlight", "note"],
+			atLeast: participant,
+		},
 	},
 });
 

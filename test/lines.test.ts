@@ -58,7 +58,7 @@ it("marks only the changed words of a changed pair, and nothing on a rewritten l
 	assert.deepEqual(wordRanges("V *eV     `json:x`", "V *eWV    `json:x`"), [[[3, 5]], [[3, 6]]]);
 });
 
-it("cuts a line at token and word bounds without losing or repeating text", () => {
+it("cuts a line at token, word and highlight bounds without losing or repeating text", () => {
 	const text = "\ttwo := 3";
 	const tokens = [
 		{ content: "\t" },
@@ -69,14 +69,25 @@ it("cuts a line at token and word bounds without losing or repeating text", () =
 	const cut = pieces(text, tokens, [[6, 9]]);
 	assert.equal(cut.map((piece) => piece.text).join(""), text);
 	assert.deepEqual(
-		cut.map((piece) => [piece.at, piece.text, piece.word]),
+		cut.map((piece) => [piece.at, piece.text, piece.word, piece.tone]),
 		[
-			[0, "\t", false],
-			[1, "two", false],
-			[4, " :", false],
-			[6, "= ", true],
-			[8, "3", true],
+			[0, "\t", false, undefined],
+			[1, "two", false, undefined],
+			[4, " :", false, undefined],
+			[6, "= ", true, undefined],
+			[8, "3", true, undefined],
 		],
 	);
-	assert.deepEqual(pieces("plain", undefined, undefined), [{ at: 0, text: "plain", color: undefined, word: false }]);
+	assert.deepEqual(pieces("plain", undefined, undefined), [
+		{ at: 0, text: "plain", color: undefined, word: false, tone: undefined },
+	]);
+	const marked = pieces(text, tokens, undefined, [{ start: 2, end: 6, tone: "risk" }]);
+	assert.equal(marked.map((piece) => piece.text).join(""), text);
+	assert.deepEqual(
+		marked.filter((piece) => piece.tone === "risk").map((piece) => [piece.text, piece.color]),
+		[
+			["wo", "#a"],
+			[" :", "#b"],
+		],
+	);
 });

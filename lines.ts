@@ -247,33 +247,54 @@ function trimmedRange(text: string, [start, end]: readonly [number, number]): re
 /** A token of colored code: its text and color (none: plain). */
 export type Token = { readonly content: string; readonly color?: string | undefined };
 
-/** A run of a line's text with one color, inside a changed word or not; `at` is its start in the line. */
+/** Columns of a line to mark in a tone (agent highlights, later the person's marks). */
+export type Mark = { readonly start: number; readonly end: number; readonly tone: string };
+
+/** A run of a line's text with one color, inside a changed word or not, in a mark's tone or none; `at` is its start. */
 export type Piece = {
 	readonly at: number;
 	readonly text: string;
 	readonly color: string | undefined;
 	readonly word: boolean;
+	readonly tone: string | undefined;
 };
 
-/** `text` cut at its tokens' bounds (one plain token without colors) and at `words`' bounds. */
-export function pieces(text: string, tokens: readonly Token[] | undefined, words: Ranges | undefined): Piece[] {
+/**
+ * `text` cut at its tokens' bounds (one plain token without colors), at `words`' bounds and at `marks`' bounds; where
+ * marks overlap, the later one's tone shows.
+ */
+export function pieces(
+	text: string,
+	tokens: readonly Token[] | undefined,
+	words: Ranges | undefined,
+	marks: readonly Mark[] = [],
+): Piece[] {
 	const source = tokens ?? [{ content: text }];
-	const cuts = words ?? [];
-	const out: Piece[] = [];
+	const cuts = new Set<number>([0, text.length]);
 	let offset = 0;
-	let cut = 0;
 	for (const token of source) {
-		const end = offset + token.content.length;
-		let at = offset;
-		while (at < end) {
-			while (cut < cuts.length && cuts[cut]![1] <= at) cut++;
-			const range = cuts[cut];
-			const inside = range !== undefined && range[0] <= at;
-			const stop = Math.min(end, inside ? range[1] : (range?.[0] ?? end));
-			out.push({ at, text: token.content.slice(at - offset, stop - offset), color: token.color, word: inside });
-			at = stop;
+		cuts.add(offset);
+		offset += token.content.length;
+	}
+	for (const [start, end] of words ?? []) cuts.add(start).add(end);
+	for (const mark of marks)
+		cuts.add(Math.max(0, Math.min(text.length, mark.start))).add(Math.max(0, Math.min(text.length, mark.end)));
+	const points = [...cuts].filter((point) => point <= text.length).sort((a, b) => a - b);
+	const out: Piece[] = [];
+	let token = 0;
+	let tokenStart = 0;
+	for (let i = 0; i + 1 < points.length; i++) {
+		const at = points[i]!;
+		const end = points[i + 1]!;
+		if (at === end) continue;
+		while (token < source.length - 1 && tokenStart + source[token]!.content.length <= at) {
+			tokenStart += source[token]!.content.length;
+			token++;
 		}
-		offset = end;
+		const word = (words ?? []).some(([start, stop]) => start <= at && at < stop);
+		let tone: string | undefined;
+		for (const mark of marks) if (mark.start <= at && at < mark.end) tone = mark.tone;
+		out.push({ at, text: text.slice(at, end), color: source[token]?.color, word, tone });
 	}
 	return out;
 }

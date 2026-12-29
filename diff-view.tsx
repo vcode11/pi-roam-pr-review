@@ -4,12 +4,15 @@
 // line element carries the numbers it shows (`data-line-old`, `data-line-new`) and its code `data-code`, so a later step
 // finds a line and a column. The approach follows Pi Roam's Changes pane (`plugins/vcs/diff-lines.tsx`).
 
+import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CodeLines, type ShownLines, useCodeColors } from "@earendil-works/pi-roam/v1/web";
 import { type CSSProperties, memo, useCallback, useMemo, useState } from "react";
+import type { HighlightRecord, NoteRecord } from "./contract.ts";
 import {
 	changedWords,
 	type HunkRow,
 	type LineRow,
+	type Mark,
 	type Patch,
 	pieces,
 	type Ranges,
@@ -30,12 +33,34 @@ export const DiffBody = memo(function DiffBody({
 	patch,
 	language,
 	layout,
+	highlights = NONE,
+	notes = NO_NOTES,
 }: {
 	readonly patch: Patch;
 	readonly language: string | undefined;
 	readonly layout: Layout;
+	/** This file's highlights, drawn on their columns. */
+	readonly highlights?: readonly HighlightRecord[];
+	/** This file's notes, drawn under their anchor's last line. */
+	readonly notes?: readonly NoteRecord[];
 }) {
 	const { rows } = patch;
+	const marksAt = useMemo(() => {
+		const found = new Map<string, Mark[]>();
+		for (const each of highlights) {
+			const key = `${each.side}:${each.line}`;
+			found.set(key, [...(found.get(key) ?? []), { start: each.start, end: each.end, tone: each.tone }]);
+		}
+		return found;
+	}, [highlights]);
+	const notesAt = useMemo(() => {
+		const found = new Map<string, NoteRecord[]>();
+		for (const note of notes) {
+			const key = `${note.anchor.side}:${note.anchor.endLine ?? note.anchor.line}`;
+			found.set(key, [...(found.get(key) ?? []), note]);
+		}
+		return found;
+	}, [notes]);
 	const words = useMemo(() => changedWords(rows), [rows]);
 	const split = useMemo(() => (layout === "split" ? splitRows(rows) : undefined), [rows, layout]);
 	const count = split?.length ?? rows.length;
@@ -57,15 +82,30 @@ export const DiffBody = memo(function DiffBody({
 		(index: number) => {
 			if (split === undefined) {
 				const each = rows[index]!;
-				return each.kind === "hunk" ? (
-					<Hunk row={each} />
-				) : (
-					<UnifiedLine row={each} tokensOf={tokensOf} words={words.get(index)} />
+				if (each.kind === "hunk") return <Hunk row={each} />;
+				return (
+					<>
+						<UnifiedLine marksAt={marksAt} row={each} tokensOf={tokensOf} words={words.get(index)} />
+						<Notes notes={notesUnder(notesAt, [each])} />
+					</>
 				);
 			}
-			return <SplitLine pair={split[index]!} rows={rows} tokensOf={tokensOf} words={words} />;
+			const pair = split[index]!;
+			const under =
+				pair.kind === "pair"
+					? notesUnder(
+							notesAt,
+							[pair.left, pair.right].flatMap((at) => (at === undefined ? [] : [rows[at] as LineRow])),
+						)
+					: [];
+			return (
+				<>
+					<SplitLine marksAt={marksAt} pair={pair} rows={rows} tokensOf={tokensOf} words={words} />
+					<Notes notes={under} />
+				</>
+			);
 		},
-		[rows, split, tokensOf, words],
+		[rows, split, tokensOf, words, marksAt, notesAt],
 	);
 	const digits = useMemo(() => String(maxLine(rows)).length, [rows]);
 	return (
@@ -81,6 +121,40 @@ export const DiffBody = memo(function DiffBody({
 });
 
 const NO_COLORS = { from: 0, lines: [] };
+const NONE: readonly HighlightRecord[] = [];
+const NO_NOTES: readonly NoteRecord[] = [];
+
+type MarksAt = ReadonlyMap<string, readonly Mark[]>;
+
+/** The marks of `row` on `side`. */
+function marksOf(marksAt: MarksAt, row: LineRow, side: Side): readonly Mark[] | undefined {
+	const number = row[side];
+	return number === undefined ? undefined : marksAt.get(`${side}:${number}`);
+}
+
+/** The notes anchored to end on any of `lines` (either side), each once. */
+function notesUnder(notesAt: ReadonlyMap<string, readonly NoteRecord[]>, lines: readonly LineRow[]): NoteRecord[] {
+	const found = new Set<NoteRecord>();
+	for (const each of lines) {
+		for (const note of each.old === undefined ? [] : (notesAt.get(`old:${each.old}`) ?? [])) found.add(note);
+		for (const note of each.new === undefined ? [] : (notesAt.get(`new:${each.new}`) ?? [])) found.add(note);
+	}
+	return [...found];
+}
+
+/** Notes drawn under a row: the agent's Markdown, diagrams included. */
+function Notes({ notes }: { readonly notes: readonly NoteRecord[] }) {
+	if (notes.length === 0) return null;
+	return (
+		<div className={styles.notes}>
+			{notes.map((note) => (
+				<div className={styles.note} data-note={note.id} key={note.id}>
+					<Markdown text={note.markdown} />
+				</div>
+			))}
+		</div>
+	);
+}
 
 const SIGN = { same: " ", add: "+", remove: "−" } as const;
 
@@ -97,12 +171,15 @@ function UnifiedLine({
 	row,
 	tokensOf,
 	words,
+	marksAt,
 }: {
 	readonly row: LineRow;
 	readonly tokensOf: TokensOf;
 	readonly words: Ranges | undefined;
+	readonly marksAt: MarksAt;
 }) {
 	const side: Side = row.change === "remove" ? "old" : "new";
+	const marks = marksOf(marksAt, row, side) ?? (row.change === "same" ? marksOf(marksAt, row, "old") : undefined);
 	return (
 		<div className={styles.row} data-change={row.change} data-line-new={row.new} data-line-old={row.old}>
 			<LineNumber value={row.old} />
@@ -110,7 +187,7 @@ function UnifiedLine({
 			<span aria-hidden="true" className={styles.sign}>
 				{SIGN[row.change]}
 			</span>
-			<Code row={row} tokens={tokensOf(row, side)} words={words} />
+			<Code marks={marks} row={row} tokens={tokensOf(row, side)} words={words} />
 		</div>
 	);
 }
@@ -120,11 +197,13 @@ function SplitLine({
 	rows,
 	tokensOf,
 	words,
+	marksAt,
 }: {
 	readonly pair: SplitRow;
 	readonly rows: readonly (HunkRow | LineRow)[];
 	readonly tokensOf: TokensOf;
 	readonly words: ReadonlyMap<number, Ranges>;
+	readonly marksAt: MarksAt;
 }) {
 	if (pair.kind === "hunk") return <Hunk row={rows[pair.row] as HunkRow} />;
 	const half = (index: number | undefined, side: Side) => {
@@ -143,6 +222,7 @@ function SplitLine({
 					{SIGN[row.change]}
 				</span>
 				<Code
+					marks={marksOf(marksAt, row, side)}
 					row={row}
 					tokens={tokensOf(row, side)}
 					words={pair.left === pair.right ? undefined : words.get(index!)}
@@ -170,16 +250,30 @@ function Code({
 	row,
 	tokens,
 	words,
+	marks,
 }: {
 	readonly row: LineRow;
 	readonly tokens: readonly Token[] | undefined;
 	readonly words: Ranges | undefined;
+	readonly marks: readonly Mark[] | undefined;
 }) {
-	const parts = useMemo(() => pieces(row.text, tokens, words), [row.text, tokens, words]);
+	const parts = useMemo(() => pieces(row.text, tokens, words, marks), [row.text, tokens, words, marks]);
 	return (
 		<span className={styles.code} data-code="">
 			{parts.map((part) => {
 				const style = part.color === undefined ? undefined : { color: part.color };
+				if (part.tone !== undefined)
+					return (
+						<mark
+							className={styles.highlight}
+							data-tone={part.tone}
+							data-word={part.word || undefined}
+							key={part.at}
+							style={style}
+						>
+							{part.text}
+						</mark>
+					);
 				return part.word ? (
 					<mark className={styles.word} key={part.at} style={style}>
 						{part.text}

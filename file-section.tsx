@@ -8,7 +8,7 @@ import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { ChevronRightIcon, codeLanguage, ExpandMoreIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { PatchRecord, ReviewFileRecord } from "./contract.ts";
+import type { HighlightRecord, NoteRecord, PatchRecord, ReviewFileRecord } from "./contract.ts";
 import { DiffBody } from "./diff-view.tsx";
 import { readPatch } from "./lines.ts";
 import { messages } from "./messages.ts";
@@ -35,6 +35,8 @@ export const FileSection = memo(function FileSection({
 	loadPatch,
 	target,
 	eager = false,
+	highlights,
+	notes,
 }: {
 	readonly file: ReviewFileRecord;
 	readonly layout: Layout;
@@ -42,6 +44,8 @@ export const FileSection = memo(function FileSection({
 	readonly target: SectionTarget | undefined;
 	/** Load at once, not when near the screen: a section the person opened. */
 	readonly eager?: boolean;
+	readonly highlights?: readonly HighlightRecord[];
+	readonly notes?: readonly NoteRecord[];
 }) {
 	const { t } = useMessages(messages);
 	const changed = file.additions + file.deletions;
@@ -68,7 +72,7 @@ export const FileSection = memo(function FileSection({
 	useLayoutEffect(() => {
 		if (target === undefined || parsed === undefined) return;
 		const found = section.current?.querySelector(`[data-line-${target.side}="${target.line}"]`);
-		(found ?? section.current)?.scrollIntoView({ block: found === null ? "start" : "center" });
+		(found ?? section.current)?.scrollIntoView({ block: found === null ? "start" : "center", behavior: "smooth" });
 	}, [target, parsed]);
 	const label =
 		file.previous === undefined ? (
@@ -105,6 +109,8 @@ export const FileSection = memo(function FileSection({
 				<div className={styles.fileBody}>
 					<Body
 						file={file}
+						highlights={highlights}
+						notes={notes}
 						layout={layout}
 						large={large}
 						onDrawLarge={() => setForceLarge(true)}
@@ -126,8 +132,12 @@ function Body({
 	large,
 	layout,
 	onDrawLarge,
+	highlights,
+	notes,
 }: {
 	readonly file: ReviewFileRecord;
+	readonly highlights: readonly HighlightRecord[] | undefined;
+	readonly notes: readonly NoteRecord[] | undefined;
 	readonly patch: Loaded;
 	readonly parsed: ReturnType<typeof readPatch> | undefined;
 	readonly large: boolean;
@@ -161,7 +171,13 @@ function Body({
 	return (
 		<>
 			{cut}
-			<DiffBody language={codeLanguage(file.path)} layout={layout} patch={parsed} />
+			<DiffBody
+				highlights={highlights}
+				language={codeLanguage(file.path)}
+				layout={layout}
+				notes={notes}
+				patch={parsed}
+			/>
 		</>
 	);
 }

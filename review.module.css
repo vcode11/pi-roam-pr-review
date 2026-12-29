@@ -114,6 +114,53 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
+/* The walkthrough's bar: sticky at the top, the file heads under it. */
+.stopLine {
+	position: sticky;
+	inset-block-start: calc(-1 * var(--semantic-dimension-space-padding-medium));
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	block-size: var(--stop-bar);
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+	padding-inline: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.screen {
+	--stop-bar: calc(var(--semantic-dimension-size-medium) + 2 * var(--semantic-dimension-space-padding-xx-small));
+}
+
+.stopCount {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.stopTitle {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-label);
+}
+
+.stopNote {
+	margin-block-end: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border-inline-start: 3px solid var(--semantic-color-border-information);
+	background: var(--semantic-color-background-fill-secondary-information);
+	border-radius: var(--semantic-dimension-radius-small);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
 .files {
 	display: flex;
 	flex-direction: column;
@@ -142,6 +189,10 @@
 	border-start-end-radius: var(--semantic-dimension-radius-medium);
 	background: var(--semantic-color-background-surface);
 	font: var(--semantic-typography-code-secondary);
+}
+
+.screen[data-tour] .fileHead {
+	inset-block-start: calc(var(--stop-bar) - var(--semantic-dimension-space-padding-medium) - 1px);
 }
 
 .file:has(> .fileHead:only-child) .fileHead,
@@ -361,6 +412,52 @@
 .row[data-change="remove"] .word,
 .half[data-change="remove"] .word {
 	background: color-mix(in srgb, var(--semantic-color-text-negative) 26%, transparent);
+}
+
+/* The agent's highlights: exact columns in three tones, an underline so they read on any fill. */
+.highlight {
+	border-radius: 2px;
+	color: inherit;
+	box-shadow: inset 0 -2px 0 var(--tone-line);
+	background: var(--tone-fill);
+}
+
+.highlight[data-tone="focus"] {
+	--tone-line: var(--semantic-color-text-information);
+	--tone-fill: color-mix(in srgb, var(--semantic-color-text-information) 22%, transparent);
+}
+
+.highlight[data-tone="risk"] {
+	--tone-line: var(--semantic-color-text-negative);
+	--tone-fill: color-mix(in srgb, var(--semantic-color-text-warning) 30%, transparent);
+}
+
+.highlight[data-tone="info"] {
+	--tone-line: var(--semantic-color-text-secondary);
+	--tone-fill: var(--semantic-color-background-fill-secondary-hover);
+}
+
+/* A note under its line: the agent's Markdown, set off from the code. */
+.notes {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	padding-inline-start: calc(var(--digits, 4) * 2ch + 6.5ch);
+	background: var(--semantic-color-background-canvas);
+	white-space: normal;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.note :where(p, li, h1, h2, h3, h4) {
+	font-family: var(--semantic-font-family-ui);
+}
+
+.note {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border-inline-start: 3px solid var(--semantic-color-border-information);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary-information);
 }
 
 .noNewline::after {

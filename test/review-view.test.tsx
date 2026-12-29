@@ -7,7 +7,16 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { type PullRequestRecord, type ReviewFileRecord, ReviewKind, ReviewView } from "../contract.ts";
+import {
+	type FocusRecord,
+	type NoteRecord,
+	type PersonViewRecord,
+	type PullRequestRecord,
+	type ReviewFileRecord,
+	ReviewKind,
+	ReviewView,
+	type StopRecord,
+} from "../contract.ts";
 import reviewWeb from "../web.tsx";
 
 const PATCH = `diff --git a/x_test.go b/x_test.go
@@ -49,6 +58,24 @@ beforeEach(async () => {
 	]);
 	const ready = standInValue(true);
 	const source = standInValue<"git" | "github">("git");
+	const tour = standInValue<StopRecord[]>([
+		{
+			title: "The new value",
+			anchor: { path: "x_test.go", side: "new", line: 4 },
+			highlights: [{ path: "x_test.go", side: "new", line: 4, start: 1, end: 4, tone: "risk" }],
+			note: "Why **3**",
+		},
+	]);
+	const focus = standInValue<FocusRecord>({
+		seq: 1,
+		stop: 0,
+		anchor: { path: "x_test.go", side: "new", line: 4 },
+		highlights: [{ path: "x_test.go", side: "new", line: 4, start: 1, end: 4, tone: "risk" }],
+	});
+	const notes = standInValue<NoteRecord[]>([
+		{ id: "n1", anchor: { path: "x_test.go", side: "new", line: 5 }, markdown: "A note under five" },
+	]);
+	const people = standInValue<Record<string, PersonViewRecord>>({});
 	page = await pageStandIns(
 		{
 			tree: {
@@ -63,6 +90,15 @@ beforeEach(async () => {
 					files: () => files.watch(self),
 					ready: () => ready.watch(self),
 					source: () => source.watch(self),
+					tour: () => tour.watch(self),
+					focus: () => focus.watch(self),
+					notes: () => notes.watch(self),
+					people: () => people.watch(self),
+					setTour: async () => null,
+					go: async () => 1,
+					highlight: async () => null,
+					note: async () => "n2",
+					here: async () => null,
 					patch: async () => ({ text: PATCH, cut: false }),
 					addPatches: async () => null,
 					markReady: async () => null,
@@ -82,11 +118,11 @@ beforeEach(async () => {
 
 afterEach(() => page.close(context));
 
-it("opens a hidden file's diff in place, numbered on each side across hunks, with the changed words marked", async () => {
+it("opens a hidden file's diff in place when the agent goes there, numbered on each side across hunks, with the changed words marked", async () => {
 	const row = await page.screen.findByRole("button", { name: /x_test\.go/ });
 	assert.match(row.textContent ?? "", /test/);
 	assert.ok(page.screen.getByText("1 file"));
-	await page.user.click(row);
+	await waitFor(() => assert.equal(row.getAttribute("aria-expanded"), "true"));
 	const section = await waitFor(() => {
 		const found = document.querySelector('[data-review-path="x_test.go"]');
 		assert.ok(found?.querySelector('[data-line-new="41"]'));
@@ -96,13 +132,14 @@ it("opens a hidden file's diff in place, numbered on each side across hunks, wit
 	assert.equal(kept.getAttribute("data-line-new"), "6");
 	assert.equal(section.querySelector('[data-line-old="40"]')?.getAttribute("data-change"), "remove");
 	assert.deepEqual(
-		[...section.querySelectorAll("mark")].map((mark) => mark.textContent),
+		[...section.querySelectorAll("mark:not([data-tone])")].map((mark) => mark.textContent),
 		["2", "3"],
 	);
 });
 
 it("pairs each removed line beside the added line that replaced it in split", async () => {
-	await page.user.click(await page.screen.findByRole("button", { name: /x_test\.go/ }));
+	const row = await page.screen.findByRole("button", { name: /x_test\.go/ });
+	await waitFor(() => assert.equal(row.getAttribute("aria-expanded"), "true"));
 	await waitFor(() => assert.ok(document.querySelector('[data-review-path="x_test.go"] [data-line-new="41"]')));
 	await page.user.click(document.querySelector('[data-review-layout="split"]')!);
 	await waitFor(() => {
@@ -112,4 +149,18 @@ it("pairs each removed line beside the added line that replaced it in split", as
 		const lone = document.querySelector('[data-review-path="x_test.go"] [data-line-new="5"]');
 		assert.equal(lone?.previousElementSibling?.getAttribute("data-change"), "empty");
 	});
+});
+
+it("follows the agent's go into a hidden file, marks the exact columns, and draws the note under its line", async () => {
+	const section = await waitFor(() => {
+		const found = document.querySelector('[data-review-path="x_test.go"]');
+		assert.ok(found?.querySelector('[data-line-new="4"]'));
+		return found!;
+	});
+	const mark = section.querySelector('[data-line-new="4"] mark[data-tone="risk"]');
+	assert.equal(mark?.textContent, "two");
+	const row5 = section.querySelector('[data-line-new="5"]')!;
+	assert.match(row5.nextElementSibling?.textContent ?? "", /A note under five/);
+	assert.ok(page.screen.getByText("Stop 1 of 1"));
+	assert.ok(page.screen.getByText("The new value"));
 });

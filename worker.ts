@@ -35,6 +35,7 @@ import {
 	type OpenHarness,
 	SessionHarness,
 	type SessionObjects,
+	thingHarness,
 	thingTools,
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -55,6 +56,7 @@ import { Attributes, DEFAULT_RULES, hiddenReason } from "./filter.ts";
 import { parsePullRequestRef, type Run, readPullRequest } from "./github.ts";
 import { randomKey, sha256 } from "./key.ts";
 import { reviewsPlugin } from "./plugin.ts";
+import { walkthroughTools, whereSection } from "./walkthrough.ts";
 
 const OPEN = agentTool(Workspace.name, "open");
 const REVIEW_FROM = `\`review\` from ${agentTool(Workspace.name, "things")} or open's answer`;
@@ -64,6 +66,8 @@ const INSTRUCTIONS = [
 	"tests, lockfiles, generated files and assets are hidden by default and listed with their reason.",
 	`Open one with open({ pr }) (a URL, owner/repo#n, or a number in your folder's repository; \`folder\`: read from a checkout elsewhere on your machine), then show it with ${OPEN}({ thing: review }).`,
 	"Read the files with files and one patch with patch; read code outside the diff at the head commit with git.",
+	"Walk the person through it: write the stops with tour, then go to each stop and explain it in chat; highlight marks code without moving their view; note keeps a finding or a Mermaid diagram under lines.",
+	"Your prompt shows where each person is in each review (file, visible lines, selection, stop) before every request.",
 ].join("\n");
 
 /** Patches go to the server in batches of at most this many characters. */
@@ -94,8 +98,9 @@ export default defineFacet((host) => {
 		thingTools(self, ReviewKind, {
 			description: "PR reviews: a GitHub pull request as a clean diff beside the person, read with them.",
 			instructions: INSTRUCTIONS,
-			tools: ({ here }) => [openTool(here, harness), filesTool(), patchTool()],
+			tools: ({ here }) => [openTool(here, harness), filesTool(), patchTool(), ...walkthroughTools()],
 		});
+		thingHarness(self, ReviewKind, (things) => ({ prompt: [whereSection(things)] }));
 	});
 });
 

@@ -39,5 +39,10 @@ export const messages = reviewsPlugin.messages({
 		statusCopied: "Copied",
 		hiddenHint: "Hidden by the filter. Open one to read its diff.",
 		failed: (words: string) => `The diff could not be read: ${words}`,
+		previousStop: "Previous stop",
+		nextStop: "Next stop",
+		stops: (count: number) => (count === 1 ? "1 stop" : `${count} stops`),
+		stopOf: (at: number, count: number) => `Stop ${at} of ${count}`,
+		startTour: "Start the walkthrough",
 	},
 });

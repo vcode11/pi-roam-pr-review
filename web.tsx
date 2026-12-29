@@ -15,7 +15,7 @@ export default defineFacet((_host, self) => {
 				title: messages.message("view"),
 				area: "main",
 				component: ReviewScreen,
-				read: ["pr", "files", "ready"],
+				read: ["pr", "files", "ready", "tour", "focus", "notes"],
 			},
 		],
 	});
