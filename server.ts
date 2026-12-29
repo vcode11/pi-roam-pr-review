@@ -183,7 +183,7 @@ export function serveReviews(
 						if (found === undefined)
 							throw invalid(
 								"args",
-								`The walkthrough has ${stops.length} stops; stop ${stop} is not one (0-based).`,
+								`The walkthrough has ${stops.length} stops; stop ${stop + 1} is not one of them.`,
 							);
 						if (highlights !== undefined) await checkHighlights(highlights, ctx);
 						next = {

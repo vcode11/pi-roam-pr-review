@@ -169,7 +169,7 @@ it("refuses anchors outside the diff and highlights past a line's end, naming th
 		assert.equal(await ref.go!({ stop: 0 }, ctx), 1);
 		assert.equal(await ref.go!({ stop: 0 }, ctx), 2);
 		assert.deepEqual(ref.focus!.value.highlights[0]?.end, 5);
-		await assert.rejects(() => ref.go!({ stop: 1 }, ctx), /has 1 stops; stop 1 is not one/);
+		await assert.rejects(() => ref.go!({ stop: 1 }, ctx), /has 1 stops; stop 2 is not one of them/);
 	});
 	await run();
 });
