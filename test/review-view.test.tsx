@@ -7,6 +7,7 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
+import { DEFAULT_SETTINGS } from "../config.ts";
 import {
 	type FocusRecord,
 	type NoteRecord,
@@ -87,6 +88,7 @@ beforeEach(async () => {
 		{ id: "n1", anchor: { path: "x_test.go", side: "new", line: 5 }, markdown: "A note under five" },
 	]);
 	const people = standInValue<Record<string, PersonViewRecord>>({});
+	const settings = standInValue(DEFAULT_SETTINGS);
 	page = await pageStandIns(
 		{
 			tree: {
@@ -105,6 +107,7 @@ beforeEach(async () => {
 					focus: () => focus.watch(self),
 					notes: () => notes.watch(self),
 					people: () => people.watch(self),
+					settings: () => settings.watch(self),
 					setTour: async () => null,
 					go: async () => 1,
 					highlight: async () => null,

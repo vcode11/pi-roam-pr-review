@@ -14,8 +14,10 @@ import {
 	type PiRoamPrincipal,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ConfigFiles, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { anchorProblem, highlightProblem, type LineIndex, lineIndex } from "./anchors.ts";
+import { DEFAULT_SETTINGS, SettingsSchema, type UserLevel } from "./config.ts";
+import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
 import {
 	type AnchorRecord,
 	type FocusRecord,
@@ -81,11 +83,20 @@ const Focus = reviewsPlugin.thingValue(ReviewKind, "focus", {
 	empty: { seq: 0, highlights: [] },
 });
 const Notes = reviewsPlugin.thingValue(ReviewKind, "notes", { version: 1, schema: arr(NoteSchema), empty: [] });
+const Settings = reviewsPlugin.thingValue(ReviewKind, "settings", {
+	version: 1,
+	schema: SettingsSchema,
+	empty: DEFAULT_SETTINGS,
+});
 
 /** What the review server may be given instead of the real thing (tests). */
-export type ReviewServerDeps = { readonly read?: ReadPullRequest };
+export type ReviewServerDeps = { readonly read?: ReadPullRequest; readonly user?: () => Promise<UserLevel> };
 
-export default defineFacet((host) => serveReviews(host));
+export default defineFacet((host, self) => {
+	self.contribute(ConfigFiles, [ReviewsFile]);
+	const file = serveUserFile(host);
+	serveReviews(host, { user: () => userLevel(file) });
+});
 
 /** Serves the review kind and its patches on `host`. */
 export function serveReviews(
@@ -94,7 +105,7 @@ export function serveReviews(
 ): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes],
+		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
 			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
@@ -104,6 +115,7 @@ export function serveReviews(
 			const tour = Tour.at(self, thing);
 			const focus = Focus.at(self, thing);
 			const notes = Notes.at(self, thing);
+			const settings = Settings.at(self, thing);
 			const pr = Pr.at(self, thing);
 			const files = Files.at(self, thing);
 			const source = Source.at(self, thing);
@@ -158,6 +170,7 @@ export function serveReviews(
 				focus: () => focus.value,
 				notes: () => notes.value,
 				people: () => views,
+				settings: () => settings.value,
 				setTour: async ({ stops }, ctx) => {
 					for (const [index, stop] of stops.entries()) {
 						try {
@@ -259,12 +272,14 @@ export function serveReviews(
 									input: request.value.value,
 									store,
 									...(deps.read === undefined ? {} : { read: deps.read }),
+									...(deps.user === undefined ? {} : { user: deps.user }),
 									...(machines === undefined ? {} : { machines }),
 									status: async (next, at) => {
 										await status.update(() => next, at);
 									},
-									write: async ({ pr: read, files: list, source: from }, at) => {
+									write: async ({ pr: read, files: list, source: from, settings: chosen }, at) => {
 										paths = undefined;
+										await settings.update(() => chosen, at);
 										await pr.update(() => read, at);
 										await files.update(() => list, at);
 										await source.update(() => from, at);

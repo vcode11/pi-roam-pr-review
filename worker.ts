@@ -36,6 +36,7 @@ import {
 	thingTools,
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { type SettingsRecord, SettingsSchema } from "./config.ts";
 import {
 	HiddenReasonSchema,
 	PatchSchema,
@@ -45,6 +46,7 @@ import {
 	ReviewId,
 	ReviewKind,
 } from "./contract.ts";
+import { guideTool, SETTINGS_TEXT } from "./guide-tool.ts";
 import { reviewsPlugin } from "./plugin.ts";
 import { walkthroughTools, whereSection } from "./walkthrough.ts";
 
@@ -57,6 +59,7 @@ const INSTRUCTIONS = [
 	`Open one with open({ pr }) (a URL, owner/repo#n, or a number in your folder's repository; \`folder\`: read from a checkout elsewhere on your machine), then show it with ${OPEN}({ thing: review }).`,
 	"Read the files with files and one patch with patch; read code outside the diff at the head commit with git.",
 	"Walk the person through it: write the stops with tour, then go to each stop and explain it in chat; highlight marks code without moving their view; note keeps a finding or a Mermaid diagram under lines.",
+	"Follow the guide and settings in open's answer (guide answers them again): they say how to plan the stops, whether a reviewer subagent writes them, and how to explain.",
 	"Your prompt shows where each person is in each review (file, visible lines, selection, stop) before every request.",
 ].join("\n");
 
@@ -66,7 +69,7 @@ export default defineFacet((host) => {
 		thingTools(self, ReviewKind, {
 			description: "PR reviews: a GitHub pull request as a clean diff beside the person, read with them.",
 			instructions: INSTRUCTIONS,
-			tools: ({ here }) => [openTool(here, harness), filesTool(), patchTool(), ...walkthroughTools()],
+			tools: ({ here }) => [openTool(here, harness), filesTool(), patchTool(), guideTool(), ...walkthroughTools()],
 		});
 		thingHarness(self, ReviewKind, (things) => ({ prompt: [whereSection(things)] }));
 	});
@@ -74,7 +77,11 @@ export default defineFacet((host) => {
 
 type HarnessRegistry = { readonly value: OpenHarness | undefined };
 
-type OpenAnswer = { readonly review: ReviewId; readonly notes: string[] } & ReviewSummary;
+type OpenAnswer = {
+	readonly review: ReviewId;
+	readonly notes: string[];
+	readonly settings: SettingsRecord;
+} & ReviewSummary;
 
 function openTool(here: SessionObjects["here"], harness: HarnessRegistry) {
 	return defineTool({
@@ -85,14 +92,19 @@ function openTool(here: SessionObjects["here"], harness: HarnessRegistry) {
 			"fork's upstream too) in your folder, or in `folder` (a full path on the same machine), reads any size; " +
 			"elsewhere GitHub's files API is used (at most 3,000 files). A review of the same PR head in that place is " +
 			`answered instead of a new one. In your session or a place (${WORKSPACE_FROM}). Answers the review, the pinned ` +
-			`commits, the files with why each hidden one is hidden, and notes (why GitHub was used). Next, call ` +
+			`commits, the files with why each hidden one is hidden, notes (why GitHub was used), and ${SETTINGS_TEXT} Next, call ` +
 			`${OPEN}({ thing: review }). ${MAKER_NOTE}`,
 		parameters: obj({
 			pr: str({ min: 1, max: 500 }),
 			workspace: opt(WorkspaceId),
 			folder: opt(str({ min: 1, max: 4096 })),
 		}),
-		structuredOutputSchema: obj({ review: ReviewId, notes: arr(str()), ...ReviewSummaryFields }),
+		structuredOutputSchema: obj({
+			review: ReviewId,
+			notes: arr(str()),
+			settings: SettingsSchema,
+			...ReviewSummaryFields,
+		}),
 		execute: async ({ pr, workspace, folder }, api, context) => {
 			const open = harness.value;
 			if (open === undefined) throw invalid("args", "The session's harness is not open yet.");
@@ -133,14 +145,26 @@ async function openReview(
 			const now = await getThingWith(ReviewKind, review, "read", ctx);
 			const pr = now.pr.value;
 			await rename(here, workspace, review, `#${pr.number} ${pr.title}`.slice(0, 200), ctx);
-			return { review, notes: status.notes ?? [], ...reviewSummary(pr, now.files.value, now.source.value) };
+			const settings = now.settings.value;
+			return {
+				review,
+				notes: status.notes ?? [],
+				settings,
+				...reviewSummary(pr, now.files.value, now.source.value),
+			};
 		}
 		await removeQuietly(here, workspace, review, context);
 		if (status.kind === "duplicate" && status.of !== undefined) {
 			const of = status.of as ReviewId;
 			const existing = await getThingWith(ReviewKind, of, "read", ctx);
 			const notes = ["This PR head was open here already: its review is answered.", ...(status.notes ?? [])];
-			return { review: of, notes, ...reviewSummary(existing.pr.value, existing.files.value, existing.source.value) };
+			const settings = existing.settings.value;
+			return {
+				review: of,
+				notes,
+				settings,
+				...reviewSummary(existing.pr.value, existing.files.value, existing.source.value),
+			};
 		}
 		throw invalid("args", status.error ?? "The review could not be loaded.");
 	}, context);

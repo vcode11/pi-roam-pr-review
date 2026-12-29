@@ -26,7 +26,47 @@ The agent's `open` makes the same kind of review: the server reads it with the a
 
 ## The filter
 
-The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the head's root `.gitattributes`; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule. Keep and hide rules come with the configuration file in a later version.
+The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the head's root `.gitattributes`; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule (see Configuration).
+
+## Configuration
+
+Three levels. The nearest level wins:
+
+1. The plugin's defaults: the default review guide (`guide.ts`), the default filter, 5 to 7 stops, no questions from the agent, and a reviewer subagent above 300 changed lines.
+2. Your file `pr.reviews.json` in the Pi's config folder (`~/.config/pi/server/default/` for the default Pi). Pi reads it live, with comments and trailing commas. Each field is checked alone: a bad or unknown field is skipped and reported (`pi-roam config check`, and the review's notes), and the other fields apply.
+3. The repository, read at the PR's head: `.pi/review.md` is added after your guide, and `.pi/review.json` adds filter rules (`{ "filter": { "hide": [], "keep": [], "tests": "show" } }`; other fields are ignored there).
+
+| Field | Value |
+| --- | --- |
+| `guide` | A Markdown file that replaces the default guide: a full path or `~/…`, read on the Pi's machine at each review. |
+| `filter.hide`, `filter.keep` | Glob patterns (gitignore rules). Keep wins over hide and over the default filter. The repository's patterns are added to yours. |
+| `filter.tests` | `"hide"` (default) or `"show"`. |
+| `walkthrough.stops` | `[min, max]` stops. |
+| `walkthrough.questions` | `"off"` (default): the agent only answers. `"some"`: a question at a few stops; the person asks most. `"every"`: one question per stop. |
+| `walkthrough.subagentLines` | Above this many changed lines in the shown files, a reviewer subagent reads the diff and writes the stops; the main agent walks. Default 300. |
+
+A review keeps the settings it was opened with. The agent gets them in `open`'s answer (`settings`: the effective guide, which ends with the review's settings, the rules, the changed lines, where each part came from, and problems), and again from `guide({ review })`. Every guide ends with a settings section that the plugin writes from your values, so the stop count, the questions and the subagent rule hold with any guide.
+
+An example, for a monorepo with Bazel and a personal guide:
+
+```jsonc
+// ~/.config/pi/server/default/pr.reviews.json
+{
+	"guide": "~/code/pr/agent/pr-review.md",
+	"filter": {
+		"hide": ["**/BUILD.bazel"],
+		"keep": ["**/pentest/**", "**/devtest/**", "**/loadtest/**"],
+		"tests": "hide"
+	},
+	"walkthrough": { "stops": [5, 7], "questions": "some", "subagentLines": 300 }
+}
+```
+
+The keep rules show folders that the test filter would hide (a Go folder whose name ends in `test` counts as a test helper).
+
+## The walkthrough skill
+
+`skill/pr-walkthrough/SKILL.md` tells an agent how to run a walkthrough with these tools. To use it, link or copy the folder into a skills folder Pi reads, such as `~/.config/pi/skills/`.
 
 ## Develop
 

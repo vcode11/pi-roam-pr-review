@@ -18,6 +18,7 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { SettingsSchema } from "./config.ts";
 import { messages } from "./messages.ts";
 import { reviewsPlugin } from "./plugin.ts";
 
@@ -207,6 +208,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		focus: FocusSchema,
 		notes: arr(NoteSchema),
 		people: map(PersonViewSchema),
+		settings: SettingsSchema,
 	},
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
@@ -254,6 +256,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"notes",
 				"people",
 				"here",
+				"settings",
 			],
 			atLeast: viewer,
 		},
