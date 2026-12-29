@@ -14,8 +14,10 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 	str,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ConfigFiles, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ConfigFiles, ServerRuntime, thingServer, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { anchorProblem, highlightProblem, type LineIndex, lineIndex } from "./anchors.ts";
 import { DEFAULT_SETTINGS, SettingsSchema, type UserLevel } from "./config.ts";
 import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
@@ -74,6 +76,9 @@ const Request = reviewsPlugin.thingValue(ReviewKind, "request", {
 	schema: obj({ pr: str(), machine: opt(str()), folder: opt(str()) }),
 	empty: { pr: "" },
 });
+/** The session Send delivers comments to: the making agents' own, or the place when it is a session; none else. */
+const Session = reviewsPlugin.thingValue(ReviewKind, "session", { version: 1, schema: str(), empty: "" });
+
 /** Who made the review (a caller key: `person:…` or `worker:…`); none for one made by server code. */
 const Maker = reviewsPlugin.thingValue(ReviewKind, "maker", { version: 1, schema: str(), empty: "" });
 const Status = reviewsPlugin.thingValue(ReviewKind, "status", {
@@ -119,12 +124,28 @@ export function serveReviews(
 ): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings, Marks, Comments],
+		values: [
+			Pr,
+			Files,
+			Source,
+			Ready,
+			Request,
+			Status,
+			Maker,
+			Session,
+			Tour,
+			Focus,
+			Notes,
+			Settings,
+			Marks,
+			Comments,
+		],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
 			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
 			const status = Status.at(self, thing);
 			const maker = Maker.at(self, thing);
+			const session = Session.at(self, thing);
 			const callerKey = callerKeyOf(caller);
 			const tour = Tour.at(self, thing);
 			const focus = Focus.at(self, thing);
@@ -292,13 +313,15 @@ export function serveReviews(
 						(each) => each.state === "draft" && each.author.key === callerKey,
 					);
 					if (drafts.length === 0) return 0;
+					if (session.value.value === "")
+						throw invalid("args", "This review is in no session: there is no agent to send comments to.");
 					const threads = new Map(
 						comments.value.value.filter((each) => each.thread === "").map((each) => [each.id, each]),
 					);
 					await sendComments(
 						{
 							host: runtime.value.host,
-							session: workspace as unknown as SessionId,
+							session: session.value.value as SessionId,
 							review: thing,
 							pr: pr.value.value,
 							drafts,
@@ -442,6 +465,7 @@ export function serveReviews(
 				source: () => source.value,
 				ready: () => ready.value,
 				status: () => status.value,
+				canSend: () => self.derive([session.value], ([id]) => id !== ""),
 				you: () => self.derive([maker.value], () => callerKey),
 				madeByYou: () => self.derive([maker.value], ([key]) => key !== "" && key === callerKey),
 				load: async (ctx) => {
@@ -498,7 +522,7 @@ export function serveReviews(
 			};
 		},
 		/** A new review keeps what to read and who made it: only its maker loads it (`load`). */
-		making: async ({ thing, input, by }, ctx) => {
+		making: async ({ thing, input, by, workspace }, ctx) => {
 			await Request.start(thing, input, ctx);
 			const key =
 				by.kind === "person"
@@ -507,6 +531,7 @@ export function serveReviews(
 						? callerKeyOf({ kind: "agent", session: by.session })
 						: "";
 			await Maker.start(thing, key, ctx);
+			await Session.start(thing, await sessionFor(workspace, by, ctx), ctx);
 			await Status.start(thing, { kind: "loading", step: "Waiting to read the pull request…" }, ctx);
 		},
 		/** Its patches go with it. The things layer may run this again; `clear` is safe to repeat. */
@@ -514,4 +539,19 @@ export function serveReviews(
 			await (await ctx.get(PatchesStore, {})).forget({ review: thing }, ctx);
 		},
 	});
+}
+
+/** The session a review made in `workspace` by `by` sends comments to: the agents' own, or `workspace` if a session. */
+async function sessionFor(
+	workspace: WorkspaceId,
+	by: { readonly kind: string; readonly session?: SessionId },
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<string> {
+	if (by.kind === "agent" && by.session !== undefined) return by.session;
+	try {
+		const place = await ctx.get(WorkspaceKindOf, { workspace });
+		return place.kind.value === SessionWorkspace.name ? workspace : "";
+	} catch {
+		return "";
+	}
 }

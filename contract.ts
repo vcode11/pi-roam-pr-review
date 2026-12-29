@@ -271,6 +271,8 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		status: StatusSchema,
 		/** Whether the caller made the review: only its maker loads it, with the maker's own right to the machine. */
 		madeByYou: bool(),
+		/** Whether Send has a session to deliver comments to (the review was made in or by one). */
+		canSend: bool(),
 		/** The caller's key, as comments and marks name their authors (`by`, `author.key`). */
 		you: str(),
 		tour: arr(StopSchema),
@@ -344,6 +346,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"status",
 				"madeByYou",
 				"you",
+				"canSend",
 				"patch",
 				"tour",
 				"focus",

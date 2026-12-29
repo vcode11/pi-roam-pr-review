@@ -61,7 +61,7 @@ const SPLIT_MIN_WIDTH = 760;
 /** What the view reads: whether the review is ready; the ready review holds the rest itself. */
 export type ReviewRead = ["status", "ready"];
 
-const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments", "you"] as const;
+const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments", "you", "canSend"] as const;
 
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
@@ -185,7 +185,7 @@ function ReadyReview({
 	readonly thing: ReviewId;
 	readonly workspace: WorkspaceId;
 }) {
-	const { pr, files, tour, focus, notes, status, marks, comments, you } = held.data;
+	const { pr, files, tour, focus, notes, status, marks, comments, you, canSend } = held.data;
 	const ready = true;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
@@ -335,7 +335,7 @@ function ReadyReview({
 		return groupByPath<UnderItem & { readonly path: string }>(items, (each) => each.path);
 	}, [comments, threadActions, writing, can, action, t]);
 	const drafts = comments.filter((each) => each.state === "draft").length;
-	const send = can?.send;
+	const send = canSend ? can?.send : undefined;
 	useReviewKeys(root, {
 		stop: (step) => {
 			const next = (stop ?? -1) + step;
