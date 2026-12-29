@@ -1,7 +1,8 @@
 /*
  * A review's view: one scroll with the pull request's head, the files (each a card with a sticky head over its diff),
  * and the hidden files. Code in the code typeface; added and removed lines on the positive and negative fills, changed
- * words on the stronger ones. Elanor's tokens only, so light and dark follow the page.
+ * words on the stronger ones. Elanor's tokens only, so light and dark follow the page. Adapted from Pi Roam's
+ * plugins/vcs (`vcs.module.css`; MIT, Earendil Inc.; THIRD_PARTY_NOTICES.md).
  */
 
 .screen {

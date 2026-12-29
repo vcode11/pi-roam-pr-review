@@ -1,8 +1,8 @@
 // One file of a review (`FileSection`): a sticky head (status, path or "old → new", +/− counts, collapse) over its diff.
 // The patch is asked once the open section stayed near the screen for a moment, so a long review asks only for what is
 // read; a file with many changed lines starts collapsed, and a very large patch is drawn only on request. A request to
-// show a line (`target`) opens and loads the section, then scrolls the line to the middle. The approach follows Pi
-// Roam's Changes pane (`plugins/vcs/file-section.tsx`).
+// show a line (`target`) opens and loads the section, then scrolls the line to the middle. Adapted from Pi Roam's
+// plugins/vcs (`file-section.tsx`; MIT, Earendil Inc.; THIRD_PARTY_NOTICES.md).
 
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";

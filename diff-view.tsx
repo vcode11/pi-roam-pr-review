@@ -2,7 +2,8 @@
 // lines paired), each side colored as one text with the page's code colors where its lines show (`useCodeColors`), the
 // changed words of a changed pair marked. Rows go through `CodeLines`, which colors only the blocks on screen. Every
 // line element carries the numbers it shows (`data-line-old`, `data-line-new`) and its code `data-code`, so a later step
-// finds a line and a column. The approach follows Pi Roam's Changes pane (`plugins/vcs/diff-lines.tsx`).
+// finds a line and a column. Adapted from Pi Roam's plugins/vcs (`diff-lines.tsx`; MIT, Earendil Inc.;
+// THIRD_PARTY_NOTICES.md).
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CodeLines, type ShownLines, useCodeColors } from "@earendil-works/pi-roam/v1/web";

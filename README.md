@@ -47,3 +47,7 @@ npm exec --yes --package=node@26.15.1 -- npm run check
 ```
 
 The worker tools follow `pi-roam-jupyter/worker.ts`. Server tests use Pi Roam's `kindServer`. Page tests use its `pageStandIns`. Command execution follows the built-in `plugins/git/git-run.ts` pattern. The noise-filter cases come from `vcode11/pr`.
+
+## License
+
+MIT (`LICENSE`). Parts are adapted from Pi Roam (MIT, Earendil Inc.); see `THIRD_PARTY_NOTICES.md`.

@@ -1,8 +1,8 @@
 // One file's stored patch read into what the diff view draws: rows (hunk heads and lines with their old and new numbers),
 // each side's code in order (a side is colored as one text, so a comment opened on one line colors the next), the
 // split layout's pairs, the words a changed line changed, and a line's text cut into colored and marked pieces. Pure:
-// the page and the tests import it. The approach follows Pi Roam's Changes pane (`plugins/vcs/patch.ts`,
-// `word-diff.ts`, `diff-lines.tsx`); the code is this plugin's own.
+// the page and the tests import it. Adapted from Pi Roam's plugins/vcs (`patch.ts`, `word-diff.ts`,
+// `diff-lines.tsx`; MIT, Earendil Inc.; THIRD_PARTY_NOTICES.md).
 
 /** How a line changed. */
 export type Change = "same" | "add" | "remove";
