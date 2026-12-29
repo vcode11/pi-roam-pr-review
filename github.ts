@@ -72,8 +72,12 @@ const SHA = /^[0-9a-f]{40,64}$/;
 
 const PR_FIELDS = "number,title,url,author,body,isDraft,baseRefName,headRefName,baseRefOid,headRefOid,changedFiles";
 
-/** Reads pull request `ref` through `run`. */
-export async function readPullRequest(run: Run, ref: string): Promise<PullRequestRead> {
+/** Reads pull request `ref` through `run`; `onMeta` hears the PR's metadata as soon as gh answers it. */
+export async function readPullRequest(
+	run: Run,
+	ref: string,
+	onMeta?: (pr: Omit<PullRequest, "mergeBase">) => Promise<void>,
+): Promise<PullRequestRead> {
 	const { repo, number } = parsePullRequestRef(ref);
 	const view = await must(
 		run,
@@ -98,6 +102,7 @@ export async function readPullRequest(run: Run, ref: string): Promise<PullReques
 	};
 	if (!SHA.test(base.baseSha) || !SHA.test(base.headSha))
 		throw new Error("gh answered no base or head commit for the PR.");
+	await onMeta?.(base);
 	const git = await hardenedGit(run);
 	const remote = await remoteOf(git, prRepo);
 	let why = `The folder is no checkout with a remote for ${prRepo}: GitHub's files API was used.`;

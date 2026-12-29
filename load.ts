@@ -51,10 +51,15 @@ export type LoadTarget = {
 	readonly input: ReviewInputRecord;
 	readonly store: Reference<typeof PatchesStore>;
 	readonly status: (status: StatusRecord, ctx: Ctx<PiRoamPrincipal>) => Promise<void>;
+	/** Writes the PR's header as soon as gh answered it (its merge base not known yet: the base commit stands in). */
+	readonly header: (pr: PullRequestRecord, ctx: Ctx<PiRoamPrincipal>) => Promise<void>;
+	/** Writes the read PR and its files (no patch stored yet); the page lists them at once. */
 	readonly write: (
 		read: { pr: PullRequestRecord; files: ReviewFileRecord[]; source: "git" | "github"; settings: SettingsRecord },
 		ctx: Ctx<PiRoamPrincipal>,
 	) => Promise<void>;
+	/** Says how many files (in order) have their patch stored; `done`: all of them, the review is ready. */
+	readonly stored: (count: number, done: boolean, ctx: Ctx<PiRoamPrincipal>) => Promise<void>;
 	/** The user's settings level, read at each load (none: the plugin's defaults). */
 	readonly user?: () => Promise<UserLevel>;
 	/** Reads the PR some other way than on the machine (tests). */
@@ -78,8 +83,12 @@ export function machinesFor(self: Self<PiRoamPrincipal>, workspace: WorkspaceId,
 	return { things, keep: () => connections.value, answers: () => gives.answers.value };
 }
 
-/** Reads the PR a make asks for. */
-export type ReadPullRequest = (input: ReviewInputRecord, ctx: Ctx<PiRoamPrincipal>) => Promise<PullRequestRead>;
+/** Reads the PR a make asks for; `onMeta` hears its metadata as soon as it is known. */
+export type ReadPullRequest = (
+	input: ReviewInputRecord,
+	ctx: Ctx<PiRoamPrincipal>,
+	onMeta?: (pr: Omit<PullRequestRecord, "mergeBase">) => Promise<void>,
+) => Promise<PullRequestRead>;
 
 /** Patches go to the store in batches of at most this many characters. */
 const BATCH_MAX = 512 * 1024;
@@ -90,7 +99,11 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 	try {
 		await target.status({ kind: "loading", step: "Finding the machine and folder…" }, ctx);
 		const user = (await target.user?.()) ?? NO_USER;
-		const read = await (target.read ?? readOnMachine(target))(input, ctx);
+		const onMeta = async (pr: Omit<PullRequestRecord, "mergeBase">) => {
+			await target.header(trimmed({ ...pr, mergeBase: pr.baseSha }), ctx);
+			await target.status({ kind: "loading", stage: "header", step: "Reading the changed files…" }, ctx);
+		};
+		const read = await (target.read ?? readOnMachine(target))(input, ctx, onMeta);
 		const attributes = new Attributes(read.attributes);
 		const resolved = resolveSettings(user, read.repo, read.pr.mergeBase);
 		const files = read.files.map((file) => fileRecord(file, attributes, resolved.filter));
@@ -114,26 +127,29 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 			throw new Error(
 				`The PR's patches are ${Math.ceil(chars / 2 ** 20)} MiB in total; a review holds at most ${PATCHES_MAX / 2 ** 20} MiB.`,
 			);
-		await target.status({ kind: "loading", step: `Storing ${files.length} files…` }, ctx);
 		await store.clear({ review: thing }, ctx);
-		for (const batch of batches) await store.add({ review: thing, patches: batch }, ctx);
+		await target.stored(0, false, ctx);
+		await target.write({ pr: trimmed(read.pr), files, source: read.source, settings }, ctx);
+		await target.status(
+			{ kind: "loading", stage: "files", step: `Storing the diffs of ${files.length} files…` },
+			ctx,
+		);
+		let count = 0;
+		for (const batch of batches) {
+			await store.add({ review: thing, patches: batch }, ctx);
+			count += batch.length;
+			await target.stored(count, false, ctx);
+		}
 		// Claimed only once stored: a failed load holds no head, and the review a duplicate points to is ready.
 		const claimed = await store.claimHead({ workspace, head: headKey(read), review: thing }, ctx);
 		if (claimed.of !== undefined) {
 			await store.clear({ review: thing }, ctx);
+			await target.stored(0, false, ctx);
 			const duplicate: StatusRecord = { kind: "duplicate", of: claimed.of, notes };
 			await target.status(duplicate, ctx);
 			return duplicate;
 		}
-		await target.write(
-			{
-				pr: { ...read.pr, body: read.pr.body.slice(0, 65_536), title: read.pr.title.slice(0, 1000) },
-				files,
-				source: read.source,
-				settings,
-			},
-			ctx,
-		);
+		await target.stored(count, true, ctx);
 		const ready: StatusRecord = { kind: "ready", notes };
 		await target.status(ready, ctx);
 		return ready;
@@ -146,9 +162,14 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 	}
 }
 
+/** `pr` within the stored bounds. */
+function trimmed(pr: PullRequestRecord): PullRequestRecord {
+	return { ...pr, body: pr.body.slice(0, 65_536), title: pr.title.slice(0, 1000) };
+}
+
 /** Reads the PR with gh and git on the machine, as the caller, in the make's folder or the place's. */
 function readOnMachine(target: LoadTarget): ReadPullRequest {
-	return async (input, ctx) => {
+	return async (input, ctx, onMeta) => {
 		const host = await reachAsCaller(target)(input.machine as MachineId | undefined, ctx);
 		const folder = await folderOn(
 			host,
@@ -157,7 +178,7 @@ function readOnMachine(target: LoadTarget): ReadPullRequest {
 		);
 		const run: Run = (argv, options) => capture(host.env, folder, argv, options, ctx);
 		await target.status({ kind: "loading", step: `Reading ${input.pr} with gh and git in ${folder}…` }, ctx);
-		return readPullRequest(run, input.pr);
+		return readPullRequest(run, input.pr, onMeta);
 	};
 }
 

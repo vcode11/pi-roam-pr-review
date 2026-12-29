@@ -34,6 +34,7 @@ export const FileSection = memo(function FileSection({
 	layout,
 	loadPatch,
 	target,
+	available = true,
 	eager = false,
 	highlights,
 	notes,
@@ -43,6 +44,8 @@ export const FileSection = memo(function FileSection({
 	readonly layout: Layout;
 	readonly loadPatch: LoadPatch;
 	readonly target: SectionTarget | undefined;
+	/** Whether the file's patch is stored yet (a review still loading stores them in turn). */
+	readonly available?: boolean;
 	/** Load at once, not when near the screen: a section the person opened. */
 	readonly eager?: boolean;
 	readonly highlights?: readonly ShownHighlight[];
@@ -64,7 +67,7 @@ export const FileSection = memo(function FileSection({
 		observer.observe(node);
 		return () => observer.disconnect();
 	}, []);
-	const wanted = eager || near.seen || target !== undefined;
+	const wanted = available && (eager || near.seen || target !== undefined);
 	const patch = usePatch(wanted && open ? file.path : undefined, loadPatch);
 	const text = patch.kind === "ready" ? patch.value.text : undefined;
 	const large = text !== undefined && text.length > LARGE_PATCH && !forceLarge;
@@ -122,6 +125,7 @@ export const FileSection = memo(function FileSection({
 			) : open ? (
 				<div className={styles.fileBody} ref={measure}>
 					<Body
+						waiting={!available}
 						file={file}
 						highlights={highlights}
 						notes={notes}
@@ -141,6 +145,7 @@ export const FileSection = memo(function FileSection({
 });
 
 function Body({
+	waiting,
 	file,
 	patch,
 	parsed,
@@ -151,6 +156,7 @@ function Body({
 	notes,
 	under,
 }: {
+	readonly waiting: boolean;
 	readonly file: ReviewFileRecord;
 	readonly highlights: readonly ShownHighlight[] | undefined;
 	readonly notes: readonly NoteRecord[] | undefined;
@@ -172,7 +178,11 @@ function Body({
 			</div>
 		);
 	if (patch.kind === "loading")
-		return <div className={styles.placeholder} style={{ minBlockSize: `${placeholderLines(file)}lh` }} />;
+		return (
+			<div className={styles.placeholder} style={{ minBlockSize: `${placeholderLines(file)}lh` }}>
+				{waiting ? <Text className={styles.note}>{t("patchWaiting")}</Text> : null}
+			</div>
+		);
 	if (large)
 		return (
 			<div className={styles.largeLine}>

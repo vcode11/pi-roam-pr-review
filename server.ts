@@ -8,6 +8,7 @@ import {
 	type Ctx,
 	callerKeyOf,
 	defineFacet,
+	int,
 	invalid,
 	obj,
 	opt,
@@ -24,6 +25,7 @@ import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
 import {
 	type AnchorRecord,
 	COMMENTS_MAX,
+	COMMENTS_PER_AUTHOR,
 	type CommentRecord,
 	CommentSchema,
 	type FocusRecord,
@@ -38,6 +40,7 @@ import {
 	ReviewFileSchema,
 	ReviewKind,
 	SourceSchema,
+	STOPS_MAX,
 	type StatusRecord,
 	StatusSchema,
 	StopSchema,
@@ -45,7 +48,7 @@ import {
 } from "./contract.ts";
 import { loadReview, machinesFor, type ReadPullRequest } from "./load.ts";
 import { reviewsPlugin } from "./plugin.ts";
-import { sendComments } from "./send.ts";
+import { askAgent, sendComments } from "./send.ts";
 import { PatchesStore, servePatches } from "./store.ts";
 
 const EMPTY_SHA = "0".repeat(40);
@@ -101,6 +104,10 @@ const Settings = reviewsPlugin.thingValue(ReviewKind, "settings", {
 	schema: SettingsSchema,
 	empty: DEFAULT_SETTINGS,
 });
+const Overview = reviewsPlugin.thingValue(ReviewKind, "overview", { version: 1, schema: str(), empty: "" });
+const Stored = reviewsPlugin.thingValue(ReviewKind, "stored", { version: 1, schema: int({ min: 0 }), empty: 0 });
+/** Whether the agent said more stops follow the ones written. */
+const TourMore = reviewsPlugin.thingValue(ReviewKind, "tour-more", { version: 1, schema: bool(), empty: false });
 const Comments = reviewsPlugin.thingValue(ReviewKind, "comments", {
 	version: 1,
 	schema: arr(CommentSchema),
@@ -139,6 +146,9 @@ export function serveReviews(
 			Settings,
 			Marks,
 			Comments,
+			Stored,
+			TourMore,
+			Overview,
 		],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
@@ -146,6 +156,9 @@ export function serveReviews(
 			const status = Status.at(self, thing);
 			const maker = Maker.at(self, thing);
 			const session = Session.at(self, thing);
+			const stored = Stored.at(self, thing);
+			const overview = Overview.at(self, thing);
+			const tourMore = TourMore.at(self, thing);
 			const callerKey = callerKeyOf(caller);
 			const tour = Tour.at(self, thing);
 			const focus = Focus.at(self, thing);
@@ -170,8 +183,10 @@ export function serveReviews(
 				return found;
 			};
 			const addComment = async (comment: CommentRecord, ctx: Ctx<PiRoamPrincipal>) => {
-				if (comments.value.value.length >= COMMENTS_MAX)
-					throw invalid("args", `A review holds at most ${COMMENTS_MAX} comments.`);
+				const all = comments.value.value;
+				if (all.length >= COMMENTS_MAX) throw invalid("args", `A review holds at most ${COMMENTS_MAX} comments.`);
+				if (all.filter((each) => each.author.key === comment.author.key).length >= COMMENTS_PER_AUTHOR)
+					throw invalid("args", `One author writes at most ${COMMENTS_PER_AUTHOR} comments in a review.`);
 				await comments.update((current) => [...current, comment], ctx);
 			};
 			const personOf = (ctx: Ctx<PiRoamPrincipal>) => {
@@ -398,8 +413,12 @@ export function serveReviews(
 					await marks.update((current) => current.filter((each) => each.id !== id), ctx);
 					return null;
 				},
-				setTour: async ({ stops }, ctx) => {
-					for (const [index, stop] of stops.entries()) {
+				setTour: async ({ stops, append, more }, ctx) => {
+					const before = append === true ? tour.value.value.length : 0;
+					if (before + stops.length > STOPS_MAX)
+						throw invalid("args", `A walkthrough holds at most ${STOPS_MAX} stops; it has ${before}.`);
+					for (const [at, stop] of stops.entries()) {
+						const index = before + at;
 						try {
 							if (stop.anchor !== undefined) await checkAnchor(stop.anchor, ctx);
 							await checkHighlights(stop.highlights, ctx);
@@ -410,7 +429,8 @@ export function serveReviews(
 							);
 						}
 					}
-					await tour.update(() => stops, ctx);
+					await tour.update((current) => (append === true ? [...current, ...stops] : stops), ctx);
+					await tourMore.update(() => more === true, ctx);
 					return null;
 				},
 				go: async ({ stop, anchor, highlights }, ctx) => {
@@ -445,7 +465,7 @@ export function serveReviews(
 					await focus.update((current) => ({ ...current, highlights }), ctx);
 					return null;
 				},
-				note: async ({ anchor, markdown, remove }, ctx) => {
+				note: async ({ anchor, markdown, tone, remove }, ctx) => {
 					if (remove !== undefined) {
 						if (!notes.value.value.some((note) => note.id === remove))
 							throw invalid("args", `The review has no note ${remove}.`);
@@ -458,8 +478,29 @@ export function serveReviews(
 					if (notes.value.value.length >= NOTES_MAX)
 						throw invalid("args", `A review holds at most ${NOTES_MAX} notes.`);
 					const id = `n${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
-					await notes.update((current) => [...current, { id, anchor, markdown }], ctx);
+					await notes.update(
+						(current) => [...current, { id, anchor, markdown, ...(tone === undefined ? {} : { tone }) }],
+						ctx,
+					);
 					return id;
+				},
+				setOverview: async ({ markdown }, ctx) => {
+					await overview.update(() => markdown, ctx);
+					return null;
+				},
+				askTour: async (ctx) => {
+					if (session.value.value === "")
+						throw invalid("args", "This review is in no session: there is no agent to ask.");
+					await askAgent(
+						{
+							host: runtime.value.host,
+							session: session.value.value as SessionId,
+							text: `Walk me through the review of ${pr.value.value.repo}#${pr.value.value.number} (review ${thing}).`,
+							requestId: `pr.reviews:${thing}:tour:${Date.now()}`,
+						},
+						ctx,
+					);
+					return null;
 				},
 				here: async ({ view }, ctx) => {
 					const principal = ctx.principal;
@@ -477,6 +518,12 @@ export function serveReviews(
 				source: () => source.value,
 				ready: () => ready.value,
 				status: () => status.value,
+				overview: () => overview.value,
+				stored: () =>
+					self.derive([stored.value, ready.value, files.value], ([count, done, list]) =>
+						done && count === 0 ? list.length : count,
+					),
+				tourWriting: () => self.derive([tourMore.value, tour.value], ([more, stops]) => more && stops.length > 0),
 				canSend: () => self.derive([session.value], ([id]) => id !== ""),
 				you: () => self.derive([maker.value], () => callerKey),
 				madeByYou: () => self.derive([maker.value], ([key]) => key !== "" && key === callerKey),
@@ -506,13 +553,19 @@ export function serveReviews(
 									status: async (next, at) => {
 										await status.update(() => next, at);
 									},
+									header: async (read, at) => {
+										await pr.update(() => read, at);
+									},
 									write: async ({ pr: read, files: list, source: from, settings: chosen }, at) => {
 										paths = undefined;
 										await settings.update(() => chosen, at);
 										await pr.update(() => read, at);
 										await files.update(() => list, at);
 										await source.update(() => from, at);
-										await ready.update(() => true, at);
+									},
+									stored: async (count, done, at) => {
+										await stored.update(() => count, at);
+										if (done) await ready.update(() => true, at);
 									},
 								},
 								ctx,

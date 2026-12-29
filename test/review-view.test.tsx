@@ -43,6 +43,15 @@ let status: ReturnType<typeof standInValue<StatusRecord>>;
 let loads = 0;
 let focus: ReturnType<typeof standInValue<FocusRecord>>;
 
+/** The hidden test file's row, once drawn. */
+function hiddenRow(): Promise<HTMLElement> {
+	return waitFor(() => {
+		const row = document.querySelector<HTMLElement>('[data-review-hidden-path="x_test.go"]');
+		assert.ok(row);
+		return row;
+	});
+}
+
 /** The agent's next go, as a page open before it sees it. */
 function goAgain() {
 	focus.set({ ...focus.value, seq: focus.value.seq + 1 });
@@ -76,6 +85,9 @@ beforeEach(async () => {
 	const comments = standInValue<CommentRecord[]>([]);
 	const you = standInValue("person:ann");
 	const canSend = standInValue(true);
+	const stored = standInValue(2);
+	const overview = standInValue("");
+	const tourWriting = standInValue(false);
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -133,6 +145,11 @@ beforeEach(async () => {
 					removeComment: async () => null,
 					you: () => you.watch(self),
 					canSend: () => canSend.watch(self),
+					stored: () => stored.watch(self),
+					overview: () => overview.watch(self),
+					tourWriting: () => tourWriting.watch(self),
+					setOverview: async () => null,
+					askTour: async () => null,
 					send: async () => 0,
 					resolve: async () => null,
 					load: async () => {
@@ -156,7 +173,7 @@ beforeEach(async () => {
 afterEach(() => page.close(context));
 
 it("opens a hidden file's diff in place when the agent goes there, numbered on each side across hunks, with the changed words marked", async () => {
-	const row = await page.screen.findByRole("button", { name: /x_test\.go/ });
+	const row = await hiddenRow();
 	assert.match(row.textContent ?? "", /test/);
 	goAgain();
 	assert.ok(page.screen.getByText("1 file"));
@@ -176,7 +193,7 @@ it("opens a hidden file's diff in place when the agent goes there, numbered on e
 });
 
 it("pairs each removed line beside the added line that replaced it in split", async () => {
-	const row = await page.screen.findByRole("button", { name: /x_test\.go/ });
+	const row = await hiddenRow();
 	goAgain();
 	await waitFor(() => assert.equal(row.getAttribute("aria-expanded"), "true"));
 	await waitFor(() => assert.ok(document.querySelector('[data-review-path="x_test.go"] [data-line-new="41"]')));
@@ -191,7 +208,7 @@ it("pairs each removed line beside the added line that replaced it in split", as
 });
 
 it("follows the agent's go into a hidden file, marks the exact columns, and draws the note under its line", async () => {
-	await page.screen.findByRole("button", { name: /x_test\.go/ });
+	await hiddenRow();
 	goAgain();
 	const section = await waitFor(() => {
 		const found = document.querySelector('[data-review-path="x_test.go"]');
@@ -215,7 +232,7 @@ it("shows why a load failed, and Try again loads it once more", async () => {
 });
 
 it("counts a selection's columns in the line's code alone, not in the words a screen reader hears before it", async () => {
-	await page.screen.findByRole("button", { name: /x_test\.go/ });
+	await hiddenRow();
 	goAgain();
 	const row = await waitFor(() => {
 		const found = document.querySelector('[data-review-path="x_test.go"] [data-line-new="4"]');

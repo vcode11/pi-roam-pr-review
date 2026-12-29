@@ -100,6 +100,8 @@ export type ReviewInputRecord = Static<typeof ReviewInput>;
  */
 export const StatusSchema = obj({
 	kind: oneOf("loading", "ready", "failed", "duplicate"),
+	/** How far a load is: the PR's header is stored (`header`), its files too (`files`); patches follow (`stored`). */
+	stage: opt(oneOf("header", "files")),
 	step: opt(str({ max: 200 })),
 	error: opt(str({ max: 4000 })),
 	of: opt(str({ max: 200 })),
@@ -159,6 +161,8 @@ export const NoteSchema = obj({
 	id: str({ min: 1, max: 40 }),
 	anchor: AnchorSchema,
 	markdown: str({ min: 1, max: 16_384 }),
+	/** What kind of finding it is: a risk, context, or what to look at (none: a plain note). */
+	tone: opt(ToneSchema),
 });
 export type NoteRecord = Static<typeof NoteSchema>;
 
@@ -272,6 +276,12 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		status: StatusSchema,
 		/** Whether the caller made the review: only its maker loads it, with the maker's own right to the machine. */
 		madeByYou: bool(),
+		/** The agent's overview of the PR: a short summary, maybe a Mermaid diagram or a trace (empty: none yet). */
+		overview: str(),
+		/** How many of the files (in their order) have their patch stored: their diffs can be read. */
+		stored: int(),
+		/** Whether the agent is writing the walkthrough: before its first stop, or while it said more stops come. */
+		tourWriting: bool(),
 		/** Whether Send has a session to deliver comments to (the review was made in or by one). */
 		canSend: bool(),
 		/** The caller's key, as comments and marks name their authors (`by`, `author.key`). */
@@ -293,8 +303,11 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		 * Refused for anyone but the review's maker: the make chose what to read, the maker's rights read it.
 		 */
 		load: method(undefined, StatusSchema),
-		/** Writes the walkthrough, replacing it; refused for an anchor or highlight outside the review's lines. */
-		setTour: method(obj({ stops: arr(StopSchema, { max: STOPS_MAX }) })),
+		/**
+		 * Writes the walkthrough, replacing it (or adding `stops` after it: `append`); `more`: more stops follow, the person
+		 * may start at stop 1 meanwhile. Refused for an anchor or highlight outside the review's lines.
+		 */
+		setTour: method(obj({ stops: arr(StopSchema, { max: STOPS_MAX }), append: opt(bool()), more: opt(bool()) })),
 		/** Points the person at stop `stop`, or at `anchor` with `highlights`; answers the focus's new `seq`. */
 		go: method(
 			obj({
@@ -306,11 +319,20 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		),
 		/** Shows `highlights` without moving the person's view (they replace the focus's highlights). */
 		highlight: method(obj({ highlights: arr(HighlightSchema, { max: 40 }) })),
-		/** Adds a note under `anchor` (answers its id), or removes note `remove`. */
+		/** Adds a note (a finding, `tone`) under `anchor` (answers its id), or removes note `remove`. */
 		note: method(
-			obj({ anchor: opt(AnchorSchema), markdown: opt(str({ min: 1, max: 16_384 })), remove: opt(str()) }),
+			obj({
+				anchor: opt(AnchorSchema),
+				markdown: opt(str({ min: 1, max: 16_384 })),
+				tone: opt(ToneSchema),
+				remove: opt(str()),
+			}),
 			str(),
 		),
+		/** Writes the overview shown above the diff (empty: removes it). */
+		setOverview: method(obj({ markdown: str({ max: 16_384 }) })),
+		/** Asks the session's main agent, as the calling person, to walk them through the review. */
+		askTour: method(),
 		/** The calling person's live view, at most about once a second. */
 		here: method(obj({ view: ViewSchema })),
 		/** Marks the calling person's selection (answers the mark's id); a person only. */
@@ -351,6 +373,9 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"madeByYou",
 				"you",
 				"canSend",
+				"stored",
+				"overview",
+				"tourWriting",
 				"patch",
 				"tour",
 				"focus",
@@ -372,6 +397,8 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"go",
 				"highlight",
 				"note",
+				"setOverview",
+				"askTour",
 				"mark",
 				"unmark",
 				"comment",

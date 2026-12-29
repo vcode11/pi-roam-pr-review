@@ -2,7 +2,7 @@
 // mark code without moving (`highlight`), leave notes under lines (`note`) and read where each person is (`where`), and
 // the prompt section that tells the agent, before every request, what each person sees in each review it holds.
 
-import { agentTool, arr, int, obj, opt, str, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { agentTool, arr, bool, int, obj, opt, str, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { chord, type PromptSection } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith, type HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
@@ -18,6 +18,7 @@ import {
 	STOPS_MAX,
 	type StopRecord,
 	StopSchema,
+	ToneSchema,
 	type ViewRecord,
 } from "./contract.ts";
 
@@ -31,7 +32,26 @@ const LINES =
 	"columns past a line's end are refused, with the nearest valid lines.";
 
 export function walkthroughTools() {
-	return [tourTool(), goTool(), highlightTool(), noteTool(), whereTool()];
+	return [overviewTool(), tourTool(), goTool(), highlightTool(), noteTool(), whereTool()];
+}
+
+function overviewTool() {
+	return defineTool({
+		name: "overview",
+		description:
+			`Writes a review's (${REVIEW_FROM}) overview, shown above the diff as Markdown (Mermaid draws). Replaces the ` +
+			"overview before; empty text removes it.",
+		parameters: obj({ review: ReviewId, markdown: str({ max: 16_384 }) }),
+		structuredOutputSchema: obj({ chars: int() }),
+		execute: async ({ review, markdown }, _api, context) =>
+			answered(
+				await chord(async (ctx) => {
+					const ref = await getThingWith(ReviewKind, review, "write", ctx);
+					await ref.setOverview({ markdown }, ctx);
+					return { chars: markdown.length };
+				}, context),
+			),
+	});
 }
 
 function tourTool() {
@@ -41,14 +61,22 @@ function tourTool() {
 			`Writes a review's (${REVIEW_FROM}) walkthrough, replacing it: stops in the order you will explain them, each ` +
 			`{ title, anchor?, highlights (at most 6), note? (Markdown kept on screen; Mermaid draws) }. ${LINES} ` +
 			`At most ${STOPS_MAX} stops. The person sees a stop bar over the diff; explain each stop in chat as you go to it.`,
-		parameters: obj({ review: ReviewId, stops: arr(StopSchema, { max: STOPS_MAX }) }),
+		parameters: obj({
+			review: ReviewId,
+			stops: arr(StopSchema, { max: STOPS_MAX }),
+			append: opt(bool()),
+			more: opt(bool()),
+		}),
 		structuredOutputSchema: obj({ stops: int() }),
-		execute: async ({ review, stops }, _api, context) =>
+		execute: async ({ review, stops, append, more }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
 					const ref = await getThingWith(ReviewKind, review, "write", ctx);
-					await ref.setTour({ stops }, ctx);
-					return { stops: stops.length };
+					await ref.setTour(
+						{ stops, ...(append === undefined ? {} : { append }), ...(more === undefined ? {} : { more }) },
+						ctx,
+					);
+					return { stops: ref.tour.value.length };
 				}, context),
 			),
 	});
@@ -113,10 +141,11 @@ function noteTool() {
 			review: ReviewId,
 			anchor: opt(AnchorSchema),
 			markdown: opt(str({ min: 1, max: 16_384 })),
+			tone: opt(ToneSchema),
 			remove: opt(str()),
 		}),
 		structuredOutputSchema: obj({ id: str() }),
-		execute: async ({ review, anchor, markdown, remove }, _api, context) =>
+		execute: async ({ review, anchor, markdown, tone, remove }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
 					const ref = await getThingWith(ReviewKind, review, "write", ctx);
@@ -124,6 +153,7 @@ function noteTool() {
 						{
 							...(anchor === undefined ? {} : { anchor }),
 							...(markdown === undefined ? {} : { markdown }),
+							...(tone === undefined ? {} : { tone }),
 							...(remove === undefined ? {} : { remove }),
 						},
 						ctx,

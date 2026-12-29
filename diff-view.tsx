@@ -110,7 +110,7 @@ export const DiffBody = memo(function DiffBody({
 				side: note.anchor.side,
 				line: note.anchor.endLine ?? note.anchor.line,
 				node: (
-					<div className={styles.note} data-note={note.id}>
+					<div className={styles.note} data-note={note.id} data-tone={note.tone}>
 						<Markdown text={note.markdown} />
 					</div>
 				),

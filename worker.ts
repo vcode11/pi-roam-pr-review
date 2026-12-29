@@ -32,6 +32,7 @@ import {
 	type OpenHarness,
 	SessionHarness,
 	type SessionObjects,
+	Shows,
 	thingHarness,
 	thingTools,
 	WORKSPACE_FROM,
@@ -197,6 +198,8 @@ async function openReview(
 ): Promise<OpenAnswer> {
 	return chord(async (ctx) => {
 		const review = await makeAsAgents(here, workspace, ReviewKind, { name: input.pr.slice(0, 200), input }, ctx);
+		// Shown at once: the person reads the header, the files and each diff as it is stored, while the load goes on.
+		await showQuietly(review, ctx);
 		const ref = await getThingWith(ReviewKind, review, "write", ctx);
 		const status = await ref.load(ctx);
 		if (status.kind === "ready") {
@@ -215,7 +218,8 @@ async function openReview(
 		if (status.kind === "duplicate" && status.of !== undefined) {
 			const of = status.of as ReviewId;
 			const existing = await getThingWith(ReviewKind, of, "read", ctx);
-			const notes = ["This PR head was open here already: its review is answered.", ...(status.notes ?? [])];
+			await showQuietly(of, ctx);
+			const notes = ["This PR head was open here already: its review is answered.", SHOWN, ...(status.notes ?? [])];
 			const settings = existing.settings.value;
 			return {
 				review: of,
@@ -226,6 +230,18 @@ async function openReview(
 		}
 		throw invalid("args", status.error ?? "The review could not be loaded.");
 	}, context);
+}
+
+/** Said with an opened review: the person sees it already (the wording of what comes next is the guide's). */
+const SHOWN = "The review is already shown beside the person.";
+
+/** Shows `review` on every page viewing the session, as pi__things__workspace__open does; a failure to show is no failure. */
+async function showQuietly(review: ReviewId, ctx: Ctx<PiRoamPrincipal>) {
+	try {
+		await (await ctx.get(Shows, {})).show({ thing: review }, ctx);
+	} catch {
+		// The answer still names the review: the agent can show it.
+	}
 }
 
 /** The place a review lives in, as the agents hold it. */

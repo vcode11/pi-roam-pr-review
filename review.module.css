@@ -741,3 +741,104 @@
 	display: flex;
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
+
+/* A finding's tone on its note: the edge says risk, focus or context at a glance. */
+.note[data-tone="risk"] {
+	border-inline-start-color: var(--semantic-color-border-negative);
+	background: var(--semantic-color-background-fill-secondary-negative);
+}
+
+.note[data-tone="focus"] {
+	border-inline-start-color: var(--semantic-color-border-information);
+}
+
+.note[data-tone="info"] {
+	border-inline-start-color: var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+/* The agent's overview above the files, folded with a click. */
+.overview {
+	margin-block-end: var(--semantic-dimension-space-gap-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.overviewTitle {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	font: var(--semantic-typography-ui-label);
+	cursor: pointer;
+}
+
+.overviewBody {
+	padding: 0 var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.overviewBody :where(p, li, h1, h2, h3, h4) {
+	font-family: var(--semantic-font-family-ui);
+}
+
+/* The findings in the header: a count, then a list that jumps to each. */
+.findings {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.findingsTitle {
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.riskCount {
+	color: var(--semantic-color-text-negative);
+}
+
+.findingsList {
+	display: flex;
+	flex-direction: column;
+	margin: var(--semantic-dimension-space-gap-x-small) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.findingRow {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	border: none;
+	border-inline-start: 3px solid var(--semantic-color-border-secondary);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.findingRow[data-tone="risk"] {
+	border-inline-start-color: var(--semantic-color-border-negative);
+}
+
+.findingRow[data-tone="focus"] {
+	border-inline-start-color: var(--semantic-color-border-information);
+}
+
+.findingRow:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.findingWhere {
+	flex: none;
+	font: var(--semantic-typography-code-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.findingText {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

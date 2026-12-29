@@ -59,6 +59,40 @@ export async function sendComments(args: SendComments, ctx: Ctx<PiRoamPrincipal>
 	}
 }
 
+/** Asks session `session`'s main agent `text` as the calling person (one input), if they may send there. */
+export async function askAgent(
+	args: {
+		readonly host: Pick<Host<PiRoamPrincipal>, "root">;
+		readonly session: SessionId;
+		readonly text: string;
+		readonly requestId: string;
+	},
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const principal = ctx.principal;
+	if (principal?.kind !== "person") throw forbidden("Only a person asks for the walkthrough.");
+	const access = await ctx.get(SessionAccess, { session: args.session, callerKey: callerKey(principal) });
+	try {
+		const answer = await until(access.answer, (now) => now !== undefined, ctx);
+		if (answer?.ticks.includes("send") !== true) throw forbidden("You may not send to this session's agent.");
+		await args.host.root(
+			async (root) =>
+				(await root.get(SessionControl, { session: args.session })).send(
+					{
+						text: args.text,
+						author: { kind: "person", person: principal.person, name: principal.name },
+						requestId: args.requestId.slice(0, 200),
+						whenBusy: "followUp",
+					},
+					root,
+				),
+			ctx,
+		);
+	} finally {
+		access.release();
+	}
+}
+
 /** What the model reads: one element naming the review, a comment each with its place, its lines' text and its words. */
 export function commentsText({
 	review,

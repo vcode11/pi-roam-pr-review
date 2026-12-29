@@ -61,12 +61,59 @@ const SPLIT_MIN_WIDTH = 760;
 /** What the view reads: whether the review is ready; the ready review holds the rest itself. */
 export type ReviewRead = ["status", "ready"];
 
-const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments", "you", "canSend"] as const;
+const READY_READ = [
+	"pr",
+	"files",
+	"status",
+	"tour",
+	"focus",
+	"notes",
+	"marks",
+	"comments",
+	"you",
+	"canSend",
+	"stored",
+	"overview",
+	"tourWriting",
+] as const;
 
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
 	if (status.kind === "ready" && ready) return <ReadyHold thing={props.thing} workspace={props.workspace} />;
+	// The header and the files show as soon as they are stored; each diff as its patch is.
+	if (status.kind === "loading" && status.stage !== undefined)
+		return (
+			<>
+				<LoadStarter thing={props.thing} workspace={props.workspace} />
+				<ReadyHold thing={props.thing} workspace={props.workspace} />
+			</>
+		);
 	return <LoadHold thing={props.thing} workspace={props.workspace} />;
+}
+
+/** Starts or rejoins the load for its maker while the review already shows; draws nothing. */
+function LoadStarter({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ReviewId }) {
+	const hold = useThing(ReviewKind, workspace, thing, LOAD_READ);
+	return hold.kind === "ready" ? <AutoLoad held={hold.held} /> : null;
+}
+
+function AutoLoad({ held }: { readonly held: Held<(typeof ReviewKind)["contract"], typeof LOAD_READ> }) {
+	useAutoLoad(held);
+	return null;
+}
+
+/** Starts the load once, for the maker only, while the review is loading; a load under way is joined on the server. */
+function useAutoLoad(held: Held<(typeof ReviewKind)["contract"], typeof LOAD_READ>) {
+	const { status, madeByYou } = held.data;
+	const load = madeByYou ? held.can.write?.load : undefined;
+	const action = useAction(held);
+	const started = useRef(false);
+	useEffect(() => {
+		if (status.kind !== "loading" || load === undefined || started.current) return;
+		started.current = true;
+		void action.overlap((ctx) => load(ctx));
+	}, [status.kind, load, action]);
+	return { load, action, started };
 }
 
 const LOAD_READ = ["status", "madeByYou"] as const;
@@ -112,14 +159,7 @@ function ReviewLoad({
 	const { status, madeByYou } = held.data;
 	const { t } = useMessages(messages);
 	// Only the maker loads: the make chose what to read, and only the maker's right to the machine may read it.
-	const load = madeByYou ? held.can.write?.load : undefined;
-	const action = useAction(held);
-	const started = useRef(false);
-	useEffect(() => {
-		if (status.kind !== "loading" || load === undefined || started.current) return;
-		started.current = true;
-		void action.overlap((ctx) => load(ctx));
-	}, [status.kind, load, action]);
+	const { load, action, started } = useAutoLoad(held);
 	const links = useLinks();
 	const place = useWorkspace(workspace, NO_READ);
 	const remove = place.kind === "ready" ? place.held.can.move?.removeThing : undefined;
@@ -185,8 +225,11 @@ function ReadyReview({
 	readonly thing: ReviewId;
 	readonly workspace: WorkspaceId;
 }) {
-	const { pr, files, tour, focus, notes, status, marks, comments, you, canSend } = held.data;
-	const ready = true;
+	const { pr, files, tour, focus, notes, status, marks, comments, you, canSend, stored, overview, tourWriting } =
+		held.data;
+	const loading = status.kind === "loading";
+	const order = useMemo(() => new Map(files.map((file, index) => [file.path, index])), [files]);
+	const available = (path: string) => (order.get(path) ?? Number.POSITIVE_INFINITY) < stored;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
 	const [request, setRequest] = usePageSlot(LineRequest, thing);
@@ -335,6 +378,11 @@ function ReadyReview({
 		return groupByPath<UnderItem & { readonly path: string }>(items, (each) => each.path);
 	}, [comments, threadActions, writing, can, action, t]);
 	const drafts = comments.filter((each) => each.state === "draft").length;
+	const [askedTour, setAskedTour] = useState(false);
+	const jumpTo = useCallback(
+		(anchor: AnchorRecord) => setRequest({ path: anchor.path, side: anchor.side, line: anchor.line, seq: nextSeq() }),
+		[setRequest],
+	);
 	const send = canSend ? can?.send : undefined;
 	useReviewKeys(root, {
 		stop: (step) => {
@@ -442,21 +490,49 @@ function ReadyReview({
 								{t("sendDrafts", drafts)}
 							</Button>
 						) : null}
+						{tour.length === 0 && canSend && can?.askTour !== undefined ? (
+							<Button
+								data-start-tour=""
+								disabled={askedTour}
+								hierarchy="secondary"
+								onClick={() => {
+									const askTour = can.askTour;
+									setAskedTour(true);
+									void action.overlap((ctx) => askTour(ctx));
+								}}
+							>
+								{askedTour ? t("tourAsked") : t("startTour")}
+							</Button>
+						) : null}
 						{wide ? <LayoutSwitch layout={chosen} onLayout={setChosen} /> : null}
 					</span>
 				</div>
-				{ready ? null : <Text className={styles.note}>{t("loading")}</Text>}
+				{loading ? (
+					<Text className={styles.note}>
+						<span aria-hidden="true" className={styles.spinner} /> {status.step ?? t("loading")}
+					</Text>
+				) : null}
+				{notes.length > 0 ? <Findings notes={notes} onJump={jumpTo} /> : null}
 				{(status.notes ?? []).map((note) => (
 					<Text className={styles.note} key={note}>
 						{note}
 					</Text>
 				))}
 			</header>
-			{tour.length > 0 ? <StopBar onStop={goToStop} stop={stop} stops={tour} /> : null}
-			{ready ? (
+			{tour.length > 0 ? <StopBar more={tourWriting} onStop={goToStop} stop={stop} stops={tour} /> : null}
+			{overview.trim() === "" ? null : (
+				<details className={styles.overview} data-overview="" open>
+					<summary className={styles.overviewTitle}>{t("overview")}</summary>
+					<div className={styles.overviewBody}>
+						<Markdown text={overview} />
+					</div>
+				</details>
+			)}
+			{files.length > 0 ? (
 				<div className={styles.files}>
 					{shown.map((file) => (
 						<FileSection
+							available={available(file.path)}
 							file={file}
 							highlights={highlightsOf.get(file.path)}
 							key={file.path}
@@ -469,6 +545,7 @@ function ReadyReview({
 					))}
 					{hidden.length > 0 ? (
 						<HiddenFiles
+							available={available}
 							files={hidden}
 							highlightsOf={highlightsOf}
 							notesOf={notesOf}
@@ -522,6 +599,7 @@ function LayoutSwitch({ layout, onLayout }: { readonly layout: Layout; readonly 
 }
 
 function HiddenFiles({
+	available,
 	files,
 	highlightsOf,
 	notesOf,
@@ -532,6 +610,7 @@ function HiddenFiles({
 	loadPatch,
 	targetOf,
 }: {
+	readonly available: (path: string) => boolean;
 	readonly files: readonly ReviewFileRecord[];
 	readonly highlightsOf: ReadonlyMap<string, readonly ShownHighlight[]>;
 	readonly notesOf: ReadonlyMap<string, readonly NoteRecord[]>;
@@ -569,6 +648,7 @@ function HiddenFiles({
 						</button>
 						{open.has(file.path) ? (
 							<FileSection
+								available={available(file.path)}
 								eager
 								file={file}
 								highlights={highlightsOf.get(file.path)}
@@ -632,10 +712,12 @@ function StopBar({
 	stops,
 	stop,
 	onStop,
+	more,
 }: {
 	readonly stops: readonly StopRecord[];
 	readonly stop: number | undefined;
 	readonly onStop: (stop: number) => void;
+	readonly more: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const current = stop === undefined ? undefined : stops[stop];
@@ -661,7 +743,8 @@ function StopBar({
 				>
 					<ChevronRightIcon />
 				</IconButton>
-				<span className={styles.stopTitle}>{current?.title ?? t("startTour")}</span>
+				<span className={styles.stopTitle}>{current?.title ?? t("tourReady")}</span>
+				{more ? <span className={styles.quiet}>{t("moreStops")}</span> : null}
 			</div>
 			{current?.note === undefined ? null : (
 				<div className={styles.stopNote}>
@@ -827,4 +910,55 @@ function SelectionBar({
 			)}
 		</div>
 	);
+}
+
+const TONE_ORDER = ["risk", "focus", "info"] as const;
+
+/** The agent's findings as a list in the header: their count by tone, each one a jump to its lines. */
+function Findings({
+	notes,
+	onJump,
+}: {
+	readonly notes: readonly NoteRecord[];
+	readonly onJump: (anchor: AnchorRecord) => void;
+}) {
+	const { t } = useMessages(messages);
+	const sorted = [...notes].sort(
+		(a, b) => TONE_ORDER.indexOf(a.tone ?? "info") - TONE_ORDER.indexOf(b.tone ?? "info"),
+	);
+	const risks = notes.filter((note) => note.tone === "risk").length;
+	return (
+		<details className={styles.findings} data-findings="">
+			<summary className={styles.findingsTitle}>
+				{t("findings", notes.length)}
+				{risks > 0 ? <span className={styles.riskCount}> · {t("risks", risks)}</span> : null}
+			</summary>
+			<ul className={styles.findingsList}>
+				{sorted.map((note) => (
+					<li key={note.id}>
+						<button
+							className={styles.findingRow}
+							data-tone={note.tone ?? "info"}
+							onClick={() => onJump(note.anchor)}
+							type="button"
+						>
+							<span className={styles.findingWhere}>
+								{note.anchor.path.slice(note.anchor.path.lastIndexOf("/") + 1)}:{note.anchor.line}
+							</span>
+							<span className={styles.findingText}>{firstLine(note.markdown)}</span>
+						</button>
+					</li>
+				))}
+			</ul>
+		</details>
+	);
+}
+
+/** A note's first line of words, without Markdown's marks, for the list. */
+function firstLine(markdown: string): string {
+	const line = markdown.split("\n").find((each) => each.trim() !== "" && !each.startsWith("```")) ?? "";
+	return line
+		.replace(/[#*_`>]/g, "")
+		.trim()
+		.slice(0, 140);
 }
