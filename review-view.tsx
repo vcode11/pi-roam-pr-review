@@ -60,7 +60,23 @@ const READY_READ = ["pr", "files", "status", "tour", "focus", "notes"] as const;
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
 	if (status.kind === "ready" && ready) return <ReadyHold thing={props.thing} workspace={props.workspace} />;
-	return <ReviewLoad {...props} />;
+	return <LoadHold thing={props.thing} workspace={props.workspace} />;
+}
+
+const LOAD_READ = ["status", "madeByYou"] as const;
+
+function LoadHold({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ReviewId }) {
+	const hold = useThing(ReviewKind, workspace, thing, LOAD_READ);
+	switch (hold.kind) {
+		case "loading":
+			return null;
+		case "unavailable":
+			return <NotAvailable />;
+		case "failed":
+			return <ErrorLine text={hold.error} />;
+		case "ready":
+			return <ReviewLoad held={hold.held} thing={thing} workspace={workspace} />;
+	}
 }
 
 function ReadyHold({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ReviewId }) {
@@ -78,10 +94,19 @@ function ReadyHold({ workspace, thing }: { readonly workspace: WorkspaceId; read
 }
 
 /** A review not ready: its load's progress (started here by a reader who may), its failure with Retry, or a duplicate. */
-function ReviewLoad({ held, thing, workspace }: ThingViewProps<typeof ReviewKind, ReviewRead>) {
-	const { status } = held.data;
+function ReviewLoad({
+	held,
+	thing,
+	workspace,
+}: {
+	readonly held: Held<(typeof ReviewKind)["contract"], typeof LOAD_READ>;
+	readonly thing: ReviewId;
+	readonly workspace: WorkspaceId;
+}) {
+	const { status, madeByYou } = held.data;
 	const { t } = useMessages(messages);
-	const load = held.can.write?.load;
+	// Only the maker loads: the make chose what to read, and only the maker's right to the machine may read it.
+	const load = madeByYou ? held.can.write?.load : undefined;
 	const action = useAction(held);
 	const started = useRef(false);
 	useEffect(() => {
@@ -105,7 +130,7 @@ function ReviewLoad({ held, thing, workspace }: ThingViewProps<typeof ReviewKind
 				{status.kind === "loading" ? (
 					<>
 						<span aria-hidden="true" className={styles.spinner} />
-						<Text>{status.step ?? t("loading")}</Text>
+						<Text>{madeByYou ? (status.step ?? t("loading")) : t("loadingByMaker")}</Text>
 					</>
 				) : status.kind === "failed" ? (
 					<>

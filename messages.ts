@@ -50,6 +50,7 @@ export const messages = reviewsPlugin.messages({
 		makeNotPr: "That is no pull request: give its link, owner/repo#123, or its number.",
 		loadFailed: "The pull request could not be read.",
 		retry: "Try again",
+		loadingByMaker: "Someone else made this review. It loads when they open it, with their access to the machine.",
 		noNewline: "No newline at end of file",
 		addedLine: "added: ",
 		removedLine: "removed: ",

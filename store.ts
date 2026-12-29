@@ -8,13 +8,23 @@ import {
 	type FacetHost,
 	int,
 	invalid,
+	keyed,
+	map,
 	method,
 	obj,
 	opt,
 	type PiRoamPrincipal,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { PATCHES_MAX, PatchList, PatchSchema, RepoPath, ReviewId } from "./contract.ts";
+import {
+	PATCHES_MAX,
+	PatchList,
+	PatchSchema,
+	type PersonViewRecord,
+	PersonViewSchema,
+	RepoPath,
+	ReviewId,
+} from "./contract.ts";
 import { reviewsPlugin } from "./plugin.ts";
 
 /** Every review's patches, keyed by the review's thing id and the file's path. */
@@ -28,6 +38,13 @@ export const PatchesStore = reviewsPlugin.local("patches", {
 		add: method(obj({ review: ReviewId, patches: PatchList }), obj({ count: int(), chars: int() })),
 		/** How many patches review `review` has stored, and their size. */
 		stored: method(obj({ review: ReviewId }), obj({ count: int(), chars: int() })),
+		/** Each review's live views, one per person, kept in memory only (never stored): presence, not history. */
+		views: keyed(map(PersonViewSchema)),
+		/**
+		 * Keeps `entry` as person `key`'s view of review `review`: unchanged views and reports faster than `VIEW_MS` per
+		 * person write nothing; past `VIEWS_MAX` people the least recent goes.
+		 */
+		report: method(obj({ review: ReviewId, key: str(), entry: PersonViewSchema })),
 		/** Removes review `review`'s patches and its place in the head index. Safe to repeat. */
 		clear: method(obj({ review: ReviewId })),
 		/**
@@ -37,6 +54,20 @@ export const PatchesStore = reviewsPlugin.local("patches", {
 		claimHead: method(obj({ workspace: str(), head: str(), review: ReviewId }), obj({ of: opt(ReviewId) })),
 	},
 });
+
+/** Each review's live views, by the review's id: in memory, gone with a restart, as presence is. */
+const Views = reviewsPlugin.document("views", {
+	schema: map(PersonViewSchema),
+	version: 1,
+	keyed: true,
+	initial: (): Record<string, PersonViewRecord> => ({}),
+});
+
+/** The least time between two kept reports of one person's view of one review. */
+const VIEW_MS = 500;
+
+/** At most this many people's views per review. */
+const VIEWS_MAX = 20;
 
 const Patches = reviewsPlugin.table("patches", {
 	version: 1,
@@ -63,6 +94,8 @@ export function servePatches(host: FacetHost<PiRoamPrincipal>): void {
 		const patches = self.table(Patches);
 		const totals = self.table(Totals);
 		const heads = self.table(Heads);
+		const views = self.document(Views);
+		const reported = new Map<string, number>();
 		return {
 			read: ({ review, path }, ctx) =>
 				self.tx(async (tx) => {
@@ -104,6 +137,27 @@ export function servePatches(host: FacetHost<PiRoamPrincipal>): void {
 					tx.deleteWhere(heads, (row) => eq(row.review, review));
 					return null;
 				}, ctx),
+			views,
+			report: async ({ review, key, entry }, ctx) => {
+				const at = `${review}\n${key}`;
+				const last = reported.get(at) ?? 0;
+				if (entry.at - last < VIEW_MS) return null;
+				reported.set(at, entry.at);
+				await views.change(
+					review,
+					(draft) => {
+						const before = draft[key];
+						if (before !== undefined && JSON.stringify(before.view) === JSON.stringify(entry.view)) return;
+						draft[key] = entry;
+						const keys = Object.keys(draft);
+						if (keys.length <= VIEWS_MAX) return;
+						const oldest = keys.sort((a, b) => (draft[a]?.at ?? 0) - (draft[b]?.at ?? 0))[0];
+						if (oldest !== undefined) delete draft[oldest];
+					},
+					ctx,
+				);
+				return null;
+			},
 			claimHead: ({ workspace, head, review }, ctx) =>
 				self.tx(async (tx) => {
 					const held = await tx.get(heads, { workspace, head });

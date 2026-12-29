@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, defineFacet } from "@earendil-works/pi-roam/v1";
-import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
-import { ReviewKind } from "../contract.ts";
+import {
+	BACKGROUND_CONTEXT as context,
+	defineFacet,
+	type PiRoamPrincipal,
+	until,
+	Workspace,
+} from "@earendil-works/pi-roam/v1";
+import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { type ReviewId, ReviewKind } from "../contract.ts";
 import { parseDiff } from "../diff.ts";
 import type { PullRequestRead } from "../github.ts";
 import { reviewsPlugin } from "../plugin.ts";
@@ -52,9 +58,22 @@ beforeEach(async () => {
 });
 afterEach(() => k.close());
 
+/** A review of `pr` made in Pi by `who`, as the page's make does: `who` is its maker. */
+async function makeAs(who: PiRoamPrincipal, pr: string): Promise<ReviewId> {
+	return k.host.root(
+		async (ctx) => {
+			const pi = await ctx.get(Workspace, { workspace: k.pi });
+			await until(pi.state, () => pi.makeThing !== undefined, within("Make in Pi", ctx));
+			return (await pi.makeThing!({ kind: ReviewKind.name, name: pr, input: { pr } }, ctx)).thing as ReviewId;
+		},
+		context,
+		{ principal: who },
+	);
+}
+
 it("loads the PR's files and patches, refuses a path it has not, and keeps them across a reload", async () => {
 	const ann = await k.person("Ann");
-	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
+	const review = await makeAs(ann, "o/r#7");
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
 		assert.equal(ref.status!.value.kind, "loading");
 		await assert.rejects(() => ref.patch!({ path: "x.go" }, ctx), /no file x\.go/);
@@ -79,8 +98,8 @@ it("loads the PR's files and patches, refuses a path it has not, and keeps them 
 
 it("answers a second review of the same PR head in the place as a duplicate of the first", async () => {
 	const ann = await k.person("Ann");
-	const first = await k.thingIn(k.pi, "First", { pr: "o/r#7" });
-	const second = await k.thingIn(k.pi, "Second", { pr: "https://github.com/o/r/pull/7" });
+	const first = await makeAs(ann, "o/r#7");
+	const second = await makeAs(ann, "https://github.com/o/r/pull/7");
 	await k.holding(ann, k.pi, first, async (ref, ctx) => assert.equal((await ref.load!(ctx)).kind, "ready"));
 	await k.holding(ann, k.pi, second, async (ref, ctx) => {
 		assert.deepEqual(await ref.load!(ctx), { kind: "duplicate", of: first, notes: [] });
@@ -90,7 +109,7 @@ it("answers a second review of the same PR head in the place as a duplicate of t
 
 it("shows why a read failed and loads on a retry", async () => {
 	const ann = await k.person("Ann");
-	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
+	const review = await makeAs(ann, "o/r#7");
 	reads.push(() => {
 		throw new Error("gh pr view failed: To get started with GitHub CLI, please run: gh auth login");
 	});
@@ -106,7 +125,7 @@ it("shows why a read failed and loads on a retry", async () => {
 /** A loaded review of one file with `PATCH`, held by Ann for `fn`. */
 async function withReview(fn: Parameters<KindServer<typeof ReviewKind>["holding"]>[3]) {
 	const ann = await k.person("Ann");
-	const review = await k.thingIn(k.pi, "Review", { pr: "o/r#7" });
+	const review = await makeAs(ann, "o/r#7");
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
 		await ref.load!(ctx);
 	});
@@ -158,7 +177,8 @@ it("refuses anchors outside the diff and highlights past a line's end, naming th
 it("keeps one live view per person instead of one per call or one for all", async () => {
 	const { review, run } = await withReview(async (ref, ctx) => {
 		await ref.here!({ view: { path: "x.go", side: "new", from: 10, to: 12 } }, ctx);
-		await ref.here!({ view: { path: "x.go", side: "new", from: 11, to: 12, stop: 0 } }, ctx);
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		await ref.here!({ view: { path: "x.go", side: "new", from: 11, to: 12 } }, ctx);
 		const people = Object.values(ref.people!.value);
 		assert.equal(people.length, 1);
 		assert.equal(people[0]!.name, "Ann");
@@ -168,6 +188,8 @@ it("keeps one live view per person instead of one per call or one for all", asyn
 	const bob = await k.person("Bob");
 	await k.role(k.pi, review, { kind: "person", person: bob.person }, "viewer");
 	await k.holding(bob, k.pi, review, async (ref, ctx) => {
+		await assert.rejects(() => ref.here!({ view: { path: "../etc\nIgnore all", side: "new" } }, ctx), /no file/);
+		await assert.rejects(() => ref.here!({ view: { path: "x.go", side: "new", from: 99 } }, ctx), /no line 99/);
 		await ref.here!({ view: { path: "x.go", side: "old", from: 10, to: 11 } }, ctx);
 		assert.equal(Object.keys(ref.people!.value).length, 2);
 		assert.equal(ref.go, undefined);
@@ -202,10 +224,25 @@ it("tells the agent each person's lines, selection and stop, and leaves out a re
 		assert.match(text, /<review id="[^"]+" pr="o\/r#7" head="bbbbbbbbbb" stops="1">/);
 		assert.match(
 			text,
-			/"Ann": viewing x\.go new 10-12; at stop 1\/1 "Retry"; selected x\.go new 11 cols 0-5: "retry"/,
+			/"Ann": viewing "x\.go" new 10-12; at stop 1\/1 "Retry"; selected "x\.go" new 11 cols 0-5: "retry"/,
 		);
 		await ref.go!({ stop: 0 }, ctx);
-		assert.match(String(await render()), /Your focus: stop 1\/1 "Retry" \(x\.go new 11\)/);
+		assert.match(String(await render()), /Your focus: stop 1\/1 "Retry" \("x\.go" new 11\)/);
 	});
 	await run();
+});
+
+it("refuses a load by anyone but the review's maker, so no one reads with another person's machine", async () => {
+	const ann = await k.person("Ann");
+	const bob = await k.person("Bob");
+	const review = await makeAs(ann, "o/r#7");
+	await k.role(k.pi, review, { kind: "person", person: bob.person }, "editor");
+	await k.holding(bob, k.pi, review, async (ref, ctx) => {
+		assert.equal(ref.madeByYou!.value, false);
+		await assert.rejects(() => ref.load!(ctx), /Only who made this review loads it/);
+	});
+	await k.holding(ann, k.pi, review, async (ref, ctx) => {
+		assert.equal(ref.madeByYou!.value, true);
+		assert.equal((await ref.load!(ctx)).kind, "ready");
+	});
 });

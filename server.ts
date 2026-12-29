@@ -9,7 +9,6 @@ import {
 	callerKeyOf,
 	defineFacet,
 	invalid,
-	map,
 	obj,
 	opt,
 	type PiRoamPrincipal,
@@ -24,8 +23,6 @@ import {
 	type HighlightRecord,
 	NOTES_MAX,
 	NoteSchema,
-	type PersonViewRecord,
-	PersonViewSchema,
 	PullRequestSchema,
 	ReviewFileSchema,
 	ReviewKind,
@@ -33,6 +30,7 @@ import {
 	type StatusRecord,
 	StatusSchema,
 	StopSchema,
+	type ViewRecord,
 } from "./contract.ts";
 import { loadReview, machinesFor, type ReadPullRequest } from "./load.ts";
 import { reviewsPlugin } from "./plugin.ts";
@@ -66,6 +64,8 @@ const Request = reviewsPlugin.thingValue(ReviewKind, "request", {
 	schema: obj({ pr: str(), machine: opt(str()), folder: opt(str()) }),
 	empty: { pr: "" },
 });
+/** Who made the review (a caller key: `person:…` or `worker:…`); none for one made by server code. */
+const Maker = reviewsPlugin.thingValue(ReviewKind, "maker", { version: 1, schema: str(), empty: "" });
 const Status = reviewsPlugin.thingValue(ReviewKind, "status", {
 	version: 1,
 	schema: StatusSchema,
@@ -81,7 +81,6 @@ const Focus = reviewsPlugin.thingValue(ReviewKind, "focus", {
 	empty: { seq: 0, highlights: [] },
 });
 const Notes = reviewsPlugin.thingValue(ReviewKind, "notes", { version: 1, schema: arr(NoteSchema), empty: [] });
-const People = reviewsPlugin.thingValue(ReviewKind, "people", { version: 1, schema: map(PersonViewSchema), empty: {} });
 
 /** What the review server may be given instead of the real thing (tests). */
 export type ReviewServerDeps = { readonly read?: ReadPullRequest };
@@ -95,20 +94,22 @@ export function serveReviews(
 ): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Request, Status, Tour, Focus, Notes, People],
+		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
 			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
 			const status = Status.at(self, thing);
+			const maker = Maker.at(self, thing);
+			const callerKey = callerKeyOf(caller);
 			const tour = Tour.at(self, thing);
 			const focus = Focus.at(self, thing);
 			const notes = Notes.at(self, thing);
-			const people = People.at(self, thing);
 			const pr = Pr.at(self, thing);
 			const files = Files.at(self, thing);
 			const source = Source.at(self, thing);
 			const ready = Ready.at(self, thing);
 			const store = self.get(PatchesStore, {});
+			const views = store.views.at(thing);
 			let paths: ReadonlySet<string> | undefined;
 			const has = (path: string) => {
 				paths ??= new Set(files.value.value.map((file) => file.path));
@@ -125,6 +126,21 @@ export function serveReviews(
 				}
 				return index;
 			};
+			/** Refuses a view naming a file the review has not, or lines not in its diff. */
+			const checkView = async (view: ViewRecord, ctx: Ctx<PiRoamPrincipal>) => {
+				const lines = (path: string, side: "old" | "new", numbers: readonly (number | undefined)[]) =>
+					indexOf(path, ctx).then((index) => {
+						for (const line of numbers)
+							if (line !== undefined && !index[side].has(line))
+								throw invalid("args", `${path} has no line ${line} on the ${side} side in the diff.`);
+					});
+				if (view.path !== undefined) await lines(view.path, view.side ?? "new", [view.from, view.to]);
+				const selection = view.selection;
+				if (selection !== undefined)
+					await lines(selection.path, selection.side, [selection.line, selection.endLine]);
+				if (view.stop !== undefined && view.stop >= tour.value.value.length)
+					throw invalid("args", `The walkthrough has no stop ${view.stop + 1}.`);
+			};
 			const checkAnchor = async (anchor: AnchorRecord, ctx: Ctx<PiRoamPrincipal>) => {
 				const problem = anchorProblem(await indexOf(anchor.path, ctx), anchor);
 				if (problem !== undefined) throw invalid("args", problem);
@@ -139,7 +155,7 @@ export function serveReviews(
 				tour: () => tour.value,
 				focus: () => focus.value,
 				notes: () => notes.value,
-				people: () => people.value,
+				people: () => views,
 				setTour: async ({ stops }, ctx) => {
 					for (const [index, stop] of stops.entries()) {
 						try {
@@ -206,20 +222,12 @@ export function serveReviews(
 				here: async ({ view }, ctx) => {
 					const principal = ctx.principal;
 					if (principal?.kind !== "person") throw invalid("args", "Only a person reports a view.");
-					const key = callerKeyOf(caller);
+					await checkView(view, ctx);
 					const name = "name" in principal && typeof principal.name === "string" ? principal.name : "";
-					const entry = { name: name.slice(0, 200), at: Date.now(), view };
-					await people.update((current) => {
-						const next: Record<string, PersonViewRecord> = {};
-						for (const [other, value] of Object.entries(current)) if (other !== key) next[other] = value;
-						Object.defineProperty(next, key, {
-							value: entry,
-							enumerable: true,
-							configurable: true,
-							writable: true,
-						});
-						return next;
-					}, ctx);
+					await store.report(
+						{ review: thing, key: callerKey, entry: { name: name.slice(0, 200), at: Date.now(), view } },
+						ctx,
+					);
 					return null;
 				},
 				pr: () => pr.value,
@@ -227,9 +235,15 @@ export function serveReviews(
 				source: () => source.value,
 				ready: () => ready.value,
 				status: () => status.value,
+				madeByYou: () => self.derive([maker.value], ([key]) => key !== "" && key === callerKey),
 				load: async (ctx) => {
 					const now = status.value.value;
 					if (now.kind === "ready" || now.kind === "duplicate") return now;
+					if (maker.value.value === "" || maker.value.value !== callerKey)
+						throw invalid(
+							"args",
+							"Only who made this review loads it: the make chose what to read, and their right to the machine reads it.",
+						);
 					let pending = loading.get(thing);
 					if (pending === undefined) {
 						pending = loadReview(
@@ -266,8 +280,15 @@ export function serveReviews(
 			};
 		},
 		/** A new review keeps what to read; its first holder with Write loads it (`load`). */
-		making: async ({ thing, input }, ctx) => {
+		making: async ({ thing, input, by }, ctx) => {
 			await Request.start(thing, input, ctx);
+			const key =
+				by.kind === "person"
+					? callerKeyOf({ kind: "person", person: by.person })
+					: by.kind === "agent"
+						? callerKeyOf({ kind: "agent", session: by.session })
+						: "";
+			await Maker.start(thing, key, ctx);
 			await Status.start(thing, { kind: "loading", step: "Waiting to read the pull request…" }, ctx);
 		},
 		/** Its patches go with it. The things layer may run this again; `clear` is safe to repeat. */

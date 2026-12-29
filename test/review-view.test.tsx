@@ -61,6 +61,7 @@ beforeEach(async () => {
 	]);
 	const ready = standInValue(true);
 	status = standInValue<StatusRecord>({ kind: "ready" });
+	const madeByYou = standInValue(true);
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -105,6 +106,7 @@ beforeEach(async () => {
 					here: async () => null,
 					patch: async () => ({ text: PATCH, cut: false }),
 					status: () => status.watch(self),
+					madeByYou: () => madeByYou.watch(self),
 					load: async () => {
 						loads += 1;
 						return { kind: "ready" as const };

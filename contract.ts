@@ -201,6 +201,8 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		source: SourceSchema,
 		ready: bool(),
 		status: StatusSchema,
+		/** Whether the caller made the review: only its maker loads it, with the maker's own right to the machine. */
+		madeByYou: bool(),
 		tour: arr(StopSchema),
 		focus: FocusSchema,
 		notes: arr(NoteSchema),
@@ -212,6 +214,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		/**
 		 * Reads the PR on the machine as the caller (a person needs Use there, an agent Work), stores its files and
 		 * patches, and answers how the review stands; a load under way is joined, a ready review answered at once.
+		 * Refused for anyone but the review's maker: the make chose what to read, the maker's rights read it.
 		 */
 		load: method(undefined, StatusSchema),
 		/** Writes the walkthrough, replacing it; refused for an anchor or highlight outside the review's lines. */
@@ -238,7 +241,20 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["pr", "files", "source", "ready", "status", "patch", "tour", "focus", "notes", "people", "here"],
+			gives: [
+				"pr",
+				"files",
+				"source",
+				"ready",
+				"status",
+				"madeByYou",
+				"patch",
+				"tour",
+				"focus",
+				"notes",
+				"people",
+				"here",
+			],
 			atLeast: viewer,
 		},
 		write: {
