@@ -9,7 +9,7 @@ import type { Context } from "@earendil-works/pi-roam/v1";
 import { ChevronRightIcon, codeLanguage, ExpandMoreIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NoteRecord, PatchRecord, ReviewFileRecord } from "./contract.ts";
-import { DiffBody, type ShownHighlight } from "./diff-view.tsx";
+import { DiffBody, type ShownHighlight, type UnderItem } from "./diff-view.tsx";
 import { readPatch } from "./lines.ts";
 import { messages } from "./messages.ts";
 import type { Layout, LineTarget } from "./page.ts";
@@ -37,6 +37,7 @@ export const FileSection = memo(function FileSection({
 	eager = false,
 	highlights,
 	notes,
+	under,
 }: {
 	readonly file: ReviewFileRecord;
 	readonly layout: Layout;
@@ -46,6 +47,7 @@ export const FileSection = memo(function FileSection({
 	readonly eager?: boolean;
 	readonly highlights?: readonly ShownHighlight[];
 	readonly notes?: readonly NoteRecord[];
+	readonly under?: readonly UnderItem[];
 }) {
 	const { t } = useMessages(messages);
 	const changed = file.additions + file.deletions;
@@ -123,6 +125,7 @@ export const FileSection = memo(function FileSection({
 						file={file}
 						highlights={highlights}
 						notes={notes}
+						under={under}
 						layout={layout}
 						large={large}
 						onDrawLarge={() => setForceLarge(true)}
@@ -146,10 +149,12 @@ function Body({
 	onDrawLarge,
 	highlights,
 	notes,
+	under,
 }: {
 	readonly file: ReviewFileRecord;
 	readonly highlights: readonly ShownHighlight[] | undefined;
 	readonly notes: readonly NoteRecord[] | undefined;
+	readonly under: readonly UnderItem[] | undefined;
 	readonly patch: Loaded & { readonly retry: () => void };
 	readonly parsed: ReturnType<typeof readPatch> | undefined;
 	readonly large: boolean;
@@ -197,6 +202,7 @@ function Body({
 				layout={layout}
 				notes={notes}
 				patch={parsed}
+				under={under}
 			/>
 		</>
 	);

@@ -12,14 +12,18 @@ import {
 	obj,
 	opt,
 	type PiRoamPrincipal,
+	type SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { ConfigFiles, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ConfigFiles, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { anchorProblem, highlightProblem, type LineIndex, lineIndex } from "./anchors.ts";
 import { DEFAULT_SETTINGS, SettingsSchema, type UserLevel } from "./config.ts";
 import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
 import {
 	type AnchorRecord,
+	COMMENTS_MAX,
+	type CommentRecord,
+	CommentSchema,
 	type FocusRecord,
 	FocusSchema,
 	type HighlightRecord,
@@ -39,6 +43,7 @@ import {
 } from "./contract.ts";
 import { loadReview, machinesFor, type ReadPullRequest } from "./load.ts";
 import { reviewsPlugin } from "./plugin.ts";
+import { sendComments } from "./send.ts";
 import { PatchesStore, servePatches } from "./store.ts";
 
 const EMPTY_SHA = "0".repeat(40);
@@ -91,6 +96,11 @@ const Settings = reviewsPlugin.thingValue(ReviewKind, "settings", {
 	schema: SettingsSchema,
 	empty: DEFAULT_SETTINGS,
 });
+const Comments = reviewsPlugin.thingValue(ReviewKind, "comments", {
+	version: 1,
+	schema: arr(CommentSchema),
+	empty: [],
+});
 const Marks = reviewsPlugin.thingValue(ReviewKind, "marks", { version: 1, schema: arr(MarkSchema), empty: [] });
 
 /** What the review server may be given instead of the real thing (tests). */
@@ -109,7 +119,7 @@ export function serveReviews(
 ): void {
 	servePatches(host);
 	thingServer(host, ReviewKind, {
-		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings, Marks],
+		values: [Pr, Files, Source, Ready, Request, Status, Maker, Tour, Focus, Notes, Settings, Marks, Comments],
 		implement: ({ thing, self, caller, workspace }) => {
 			const request = Request.at(self, thing);
 			const machines = deps.read === undefined ? machinesFor(self, workspace, caller) : undefined;
@@ -121,6 +131,28 @@ export function serveReviews(
 			const notes = Notes.at(self, thing);
 			const settings = Settings.at(self, thing);
 			const marks = Marks.at(self, thing);
+			const comments = Comments.at(self, thing);
+			const runtime = self.registry(ServerRuntime);
+			const writer = (ctx: Ctx<PiRoamPrincipal>): CommentRecord["author"] => {
+				const principal = ctx.principal;
+				if (principal?.kind === "person") {
+					const name = "name" in principal && typeof principal.name === "string" ? principal.name : "";
+					return { kind: "person", name: name.slice(0, 200), key: callerKey };
+				}
+				return { kind: "agent", name: "Agent", key: callerKey };
+			};
+			const newId = (prefix: string) =>
+				`${prefix}${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
+			const threadOf = (thread: string) => {
+				const found = comments.value.value.find((each) => each.id === thread && each.thread === "");
+				if (found === undefined) throw invalid("args", `The review has no thread ${thread}.`);
+				return found;
+			};
+			const addComment = async (comment: CommentRecord, ctx: Ctx<PiRoamPrincipal>) => {
+				if (comments.value.value.length >= COMMENTS_MAX)
+					throw invalid("args", `A review holds at most ${COMMENTS_MAX} comments.`);
+				await comments.update((current) => [...current, comment], ctx);
+			};
 			const personOf = (ctx: Ctx<PiRoamPrincipal>) => {
 				const principal = ctx.principal;
 				if (principal?.kind !== "person") throw invalid("args", "Only a person marks code.");
@@ -183,6 +215,110 @@ export function serveReviews(
 				people: () => views,
 				settings: () => settings.value,
 				marks: () => marks.value,
+				// Each caller sees the sent threads and their own drafts only.
+				comments: () =>
+					self.derive([comments.value], ([all]) =>
+						all.filter((each) => each.state !== "draft" || each.author.key === callerKey),
+					),
+				comment: async ({ anchor, body }, ctx) => {
+					const author = writer(ctx);
+					if (author.kind !== "person")
+						throw invalid("args", "Agents reply in threads; a new comment is a person's.");
+					await checkAnchor(anchor, ctx);
+					const index = await indexOf(anchor.path, ctx);
+					const quote: string[] = [];
+					for (let line = anchor.line; line <= (anchor.endLine ?? anchor.line); line++)
+						quote.push(index[anchor.side].get(line) ?? "");
+					const id = newId("c");
+					await addComment(
+						{
+							id,
+							thread: "",
+							path: anchor.path,
+							side: anchor.side,
+							line: anchor.line,
+							endLine: anchor.endLine ?? anchor.line,
+							quote: quote.join("\n").slice(0, 2000),
+							body,
+							author,
+							state: "draft",
+							at: Date.now(),
+						},
+						ctx,
+					);
+					return id;
+				},
+				reply: async ({ thread, body }, ctx) => {
+					const root = threadOf(thread);
+					const author = writer(ctx);
+					const id = newId("r");
+					await addComment(
+						{
+							...root,
+							id,
+							thread,
+							quote: "",
+							body,
+							author,
+							state: author.kind === "person" ? "draft" : "sent",
+							at: Date.now(),
+						},
+						ctx,
+					);
+					if (root.state === "resolved")
+						await comments.update(
+							(current) => current.map((each) => (each.id === thread ? { ...each, state: "sent" } : each)),
+							ctx,
+						);
+					return id;
+				},
+				dropDraft: async ({ id }, ctx) => {
+					const found = comments.value.value.find((each) => each.id === id);
+					if (found === undefined || found.state !== "draft" || found.author.key !== callerKey)
+						throw invalid("args", `You have no draft ${id}.`);
+					await comments.update((current) => current.filter((each) => each.id !== id && each.thread !== id), ctx);
+					return null;
+				},
+				send: async (ctx) => {
+					if (writer(ctx).kind !== "person") throw invalid("args", "Only a person sends comments.");
+					const drafts = comments.value.value.filter(
+						(each) => each.state === "draft" && each.author.key === callerKey,
+					);
+					if (drafts.length === 0) return 0;
+					const threads = new Map(
+						comments.value.value.filter((each) => each.thread === "").map((each) => [each.id, each]),
+					);
+					await sendComments(
+						{
+							host: runtime.value.host,
+							session: workspace as unknown as SessionId,
+							review: thing,
+							pr: pr.value.value,
+							drafts,
+							threads,
+						},
+						ctx,
+					);
+					const sent = new Set(drafts.map((each) => each.id));
+					await comments.update(
+						(current) => current.map((each) => (sent.has(each.id) ? { ...each, state: "sent" } : each)),
+						ctx,
+					);
+					return drafts.length;
+				},
+				resolve: async ({ thread, open }, ctx) => {
+					const root = threadOf(thread);
+					if (root.state === "draft")
+						throw invalid("args", "A draft is not sent yet: there is nothing to resolve.");
+					await comments.update(
+						(current) =>
+							current.map((each) =>
+								each.id === thread ? { ...each, state: open === true ? "sent" : "resolved" } : each,
+							),
+						ctx,
+					);
+					return null;
+				},
 				mark: async ({ selection }, ctx) => {
 					const { key, name } = personOf(ctx);
 					const index = await indexOf(selection.path, ctx);

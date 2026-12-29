@@ -37,6 +37,7 @@ import {
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type MentionTypeWorker, mentionExpander } from "@earendil-works/pi-roam/v1/worker/mentions";
+import { commentTools } from "./comment-tools.ts";
 import { type SettingsRecord, SettingsSchema } from "./config.ts";
 import {
 	HiddenReasonSchema,
@@ -63,6 +64,7 @@ const INSTRUCTIONS = [
 	"Read the files with files and one patch with patch; read code outside the diff at the head commit with git.",
 	"Walk the person through it: write the stops with tour, then go to each stop and explain it in chat; highlight marks code without moving their view; note keeps a finding or a Mermaid diagram under lines.",
 	"Follow the guide and settings in open's answer (guide answers them again): they say how to plan the stops, whether a reviewer subagent writes them, and how to explain.",
+	"People's comments come as one message when they send them: answer each with reply in its thread, resolve what is settled; comments lists the threads.",
 	"Your prompt shows where each person is in each review (file, visible lines, selection, stop) before every request.",
 ].join("\n");
 
@@ -72,7 +74,14 @@ export default defineFacet((host, facet) => {
 		thingTools(self, ReviewKind, {
 			description: "PR reviews: a GitHub pull request as a clean diff beside the person, read with them.",
 			instructions: INSTRUCTIONS,
-			tools: ({ here }) => [openTool(here, harness), filesTool(), patchTool(), guideTool(), ...walkthroughTools()],
+			tools: ({ here }) => [
+				openTool(here, harness),
+				filesTool(),
+				patchTool(),
+				guideTool(),
+				...walkthroughTools(),
+				...commentTools(),
+			],
 		});
 		thingHarness(self, ReviewKind, (things) => ({ prompt: [whereSection(things)] }));
 	});

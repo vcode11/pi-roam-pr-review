@@ -35,6 +35,8 @@ import {
 	useState,
 } from "react";
 import {
+	type AnchorRecord,
+	type CommentRecord,
 	type HighlightRecord,
 	type MarkRecord,
 	type NoteRecord,
@@ -45,12 +47,13 @@ import {
 	type StopRecord,
 	type ViewRecord,
 } from "./contract.ts";
-import type { ShownHighlight } from "./diff-view.tsx";
+import type { ShownHighlight, UnderItem } from "./diff-view.tsx";
 import { FileSection, type LoadPatch, PathText, type SectionTarget } from "./file-section.tsx";
 import { selectionOf, useLiveView } from "./live-state.ts";
 import { messages } from "./messages.ts";
 import { AskRequest, DiffLayout, type Layout, LineRequest } from "./page.ts";
 import styles from "./review.module.css";
+import { CommentForm, Thread, type ThreadActions } from "./threads.tsx";
 
 /** Below this width (CSS pixels) the view draws unified whatever the person chose. */
 const SPLIT_MIN_WIDTH = 760;
@@ -58,7 +61,7 @@ const SPLIT_MIN_WIDTH = 760;
 /** What the view reads: whether the review is ready; the ready review holds the rest itself. */
 export type ReviewRead = ["status", "ready"];
 
-const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks"] as const;
+const READY_READ = ["pr", "files", "status", "tour", "focus", "notes", "marks", "comments"] as const;
 
 export function ReviewScreen(props: ThingViewProps<typeof ReviewKind, ReviewRead>) {
 	const { status, ready } = props.held.data;
@@ -182,7 +185,7 @@ function ReadyReview({
 	readonly thing: ReviewId;
 	readonly workspace: WorkspaceId;
 }) {
-	const { pr, files, tour, focus, notes, status, marks } = held.data;
+	const { pr, files, tour, focus, notes, status, marks, comments } = held.data;
 	const ready = true;
 	const { t } = useMessages(messages);
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
@@ -260,6 +263,73 @@ function ReadyReview({
 			);
 		if (found !== undefined) void action.overlap((ctx) => unmark({ id: found.id }, ctx));
 	}, [unmark, selection, marks, action]);
+	const [writing, setWriting] = useState<AnchorRecord>();
+	const can = held.can.read;
+	const startComment = useCallback(() => {
+		if (selection === undefined) return;
+		const { path, side, line, endLine } = selection.record;
+		setWriting({ path, side, line, endLine });
+		document.getSelection()?.removeAllRanges();
+	}, [selection]);
+	const threadActions = useMemo<ThreadActions>(
+		() => ({
+			...(can?.reply === undefined
+				? {}
+				: {
+						reply: (thread: string, body: string) =>
+							void action.overlap((ctx) => can.reply({ thread, body }, ctx)),
+					}),
+			...(can?.dropDraft === undefined
+				? {}
+				: { drop: (id: string) => void action.overlap((ctx) => can.dropDraft({ id }, ctx)) }),
+			...(can?.resolve === undefined
+				? {}
+				: {
+						resolve: (thread: string, open: boolean) =>
+							void action.overlap((ctx) => can.resolve({ thread, ...(open ? { open: true } : {}) }, ctx)),
+					}),
+		}),
+		[can, action],
+	);
+	const underOf = useMemo(() => {
+		const replies = new Map<string, CommentRecord[]>();
+		for (const each of comments)
+			if (each.thread !== "") replies.set(each.thread, [...(replies.get(each.thread) ?? []), each]);
+		const items: (UnderItem & { readonly path: string })[] = comments
+			.filter((each) => each.thread === "")
+			.map((root) => ({
+				id: root.id,
+				path: root.path,
+				side: root.side,
+				line: root.endLine,
+				node: <Thread actions={threadActions} replies={replies.get(root.id) ?? []} root={root} />,
+			}));
+		if (writing !== undefined && can?.comment !== undefined) {
+			const comment = can.comment;
+			const end = writing.endLine ?? writing.line;
+			const where = `${writing.path.slice(writing.path.lastIndexOf("/") + 1)}:${writing.line === end ? end : `${writing.line}-${end}`}`;
+			items.push({
+				id: "writing",
+				path: writing.path,
+				side: writing.side,
+				line: end,
+				node: (
+					<CommentForm
+						label={t("commentOn", where)}
+						onCancel={() => setWriting(undefined)}
+						onSave={(body) => {
+							void action.overlap((ctx) => comment({ anchor: writing, body }, ctx));
+							setWriting(undefined);
+						}}
+						where={t("commentOn", where)}
+					/>
+				),
+			});
+		}
+		return groupByPath<UnderItem & { readonly path: string }>(items, (each) => each.path);
+	}, [comments, threadActions, writing, can, action, t]);
+	const drafts = comments.filter((each) => each.state === "draft").length;
+	const send = can?.send;
 	useReviewKeys(root, {
 		stop: (step) => {
 			const next = (stop ?? -1) + step;
@@ -268,6 +338,7 @@ function ReadyReview({
 		mark: markSelection,
 		ask: askSelection,
 		unmark: removeMarkAt,
+		comment: startComment,
 	});
 	const removeMark = useEffectEvent((id: string) => {
 		if (unmark !== undefined) void action.overlap((ctx) => unmark({ id }, ctx));
@@ -314,6 +385,7 @@ function ReadyReview({
 			{selection === undefined ? null : (
 				<SelectionBar
 					onAsk={askSelection}
+					onComment={can?.comment === undefined ? undefined : startComment}
 					onMark={mark === undefined ? undefined : markSelection}
 					rect={selection.rect}
 				/>
@@ -354,7 +426,18 @@ function ReadyReview({
 							<span className={styles.quiet}> · {t("hiddenFiles", hidden.length)}</span>
 						) : null}
 					</span>
-					{wide ? <LayoutSwitch layout={chosen} onLayout={setChosen} /> : null}
+					<span className={styles.tools}>
+						{drafts > 0 && send !== undefined ? (
+							<Button
+								data-send-drafts=""
+								hierarchy="primary"
+								onClick={() => void action.overlap((ctx) => send(ctx))}
+							>
+								{t("sendDrafts", drafts)}
+							</Button>
+						) : null}
+						{wide ? <LayoutSwitch layout={chosen} onLayout={setChosen} /> : null}
+					</span>
 				</div>
 				{ready ? null : <Text className={styles.note}>{t("loading")}</Text>}
 				{(status.notes ?? []).map((note) => (
@@ -375,6 +458,7 @@ function ReadyReview({
 							loadPatch={loadPatch}
 							notes={notesOf.get(file.path)}
 							target={targetOf(file.path)}
+							under={underOf.get(file.path)}
 						/>
 					))}
 					{hidden.length > 0 ? (
@@ -382,6 +466,7 @@ function ReadyReview({
 							files={hidden}
 							highlightsOf={highlightsOf}
 							notesOf={notesOf}
+							underOf={underOf}
 							layout={layout}
 							loadPatch={loadPatch}
 							onToggle={(path) =>
@@ -434,6 +519,7 @@ function HiddenFiles({
 	files,
 	highlightsOf,
 	notesOf,
+	underOf,
 	open,
 	onToggle,
 	layout,
@@ -443,6 +529,7 @@ function HiddenFiles({
 	readonly files: readonly ReviewFileRecord[];
 	readonly highlightsOf: ReadonlyMap<string, readonly ShownHighlight[]>;
 	readonly notesOf: ReadonlyMap<string, readonly NoteRecord[]>;
+	readonly underOf: ReadonlyMap<string, readonly UnderItem[]>;
 	readonly open: ReadonlySet<string>;
 	readonly onToggle: (path: string) => void;
 	readonly layout: Layout;
@@ -483,6 +570,7 @@ function HiddenFiles({
 								loadPatch={loadPatch}
 								notes={notesOf.get(file.path)}
 								target={targetOf(file.path)}
+								under={underOf.get(file.path)}
 							/>
 						) : null}
 					</li>
@@ -590,12 +678,14 @@ function useReviewKeys(
 		readonly mark: () => void;
 		readonly ask: () => void;
 		readonly unmark: () => void;
+		readonly comment: () => void;
 	},
 ) {
 	const stop = useEffectEvent(handlers.stop);
 	const mark = useEffectEvent(handlers.mark);
 	const ask = useEffectEvent(handlers.ask);
 	const unmark = useEffectEvent(handlers.unmark);
+	const comment = useEffectEvent(handlers.comment);
 	useEffect(() => {
 		const element = root.current;
 		if (element === null) return;
@@ -613,6 +703,7 @@ function useReviewKeys(
 				m: () => mark(),
 				a: () => ask(),
 				x: () => unmark(),
+				c: () => comment(),
 			};
 			const move = moves[event.key];
 			if (move === undefined) return;
@@ -705,10 +796,12 @@ function SelectionBar({
 	rect,
 	onAsk,
 	onMark,
+	onComment,
 }: {
 	readonly rect: { readonly x: number; readonly y: number };
 	readonly onAsk: () => void;
 	readonly onMark: (() => void) | undefined;
+	readonly onComment: (() => void) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	return (
@@ -719,6 +812,11 @@ function SelectionBar({
 			{onMark === undefined ? null : (
 				<Button hierarchy="tertiary" onClick={onMark} onMouseDown={(event) => event.preventDefault()}>
 					{t("mark")}
+				</Button>
+			)}
+			{onComment === undefined ? null : (
+				<Button hierarchy="tertiary" onClick={onComment} onMouseDown={(event) => event.preventDefault()}>
+					{t("comment")}
 				</Button>
 			)}
 		</div>

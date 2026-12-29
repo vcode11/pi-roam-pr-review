@@ -228,6 +228,36 @@ export type SelectionSubject = Static<typeof SelectionSubject>;
 /** A selection of a review mentioned in a message ("why is @x.go:52 here?"); the agent reads where and what. */
 export const SelectionMention = defineMentionType(reviewsPlugin.id("selection"), SelectionSubject);
 
+/** Who wrote a comment: a person or the session's agents, by name; `key` is the writer's caller key. */
+export const CommentAuthorSchema = obj({
+	kind: oneOf("person", "agent"),
+	name: str({ max: 200 }),
+	key: str({ max: 200 }),
+});
+
+/**
+ * A comment: a thread's first comment (`thread` empty) on lines of one side with their text quoted, or a reply in
+ * thread `thread`. A person's comment is a draft until they send their drafts; an agent's is sent at once. A thread is
+ * resolved as a whole (its first comment's state).
+ */
+export const CommentSchema = obj({
+	id: str({ min: 1, max: 40 }),
+	thread: str({ max: 40 }),
+	path: RepoPath,
+	side: SideSchema,
+	line: int({ min: 1 }),
+	endLine: int({ min: 1 }),
+	quote: str({ max: 2000 }),
+	body: str({ min: 1, max: 8000 }),
+	author: CommentAuthorSchema,
+	state: oneOf("draft", "sent", "resolved"),
+	at: int({ min: 0 }),
+});
+export type CommentRecord = Static<typeof CommentSchema>;
+
+/** At most this many comments in a review. */
+export const COMMENTS_MAX = 500;
+
 /** A review: the PR, its files, and whether every patch is stored. */
 export const ReviewKind = reviewsPlugin.thing("review", {
 	version: 1,
@@ -247,6 +277,7 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		people: map(PersonViewSchema),
 		settings: SettingsSchema,
 		marks: arr(MarkSchema),
+		comments: arr(CommentSchema),
 	},
 	methods: {
 		/** File `path`'s patch; refused for a path the review has not, or whose patch is not stored yet. */
@@ -281,6 +312,22 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		mark: method(obj({ selection: SelectionSchema }), str()),
 		/** Removes the calling person's mark `id`. */
 		unmark: method(obj({ id: str({ min: 1, max: 40 }) })),
+		/** A person's draft comment on `anchor`'s lines (answers its id), its lines' text quoted by the server. */
+		comment: method(obj({ anchor: AnchorSchema, body: str({ min: 1, max: 8000 }) }), str()),
+		/**
+		 * A reply in thread `thread` (answers its id): a person's is a draft, the agents' is sent at once. Replying
+		 * to a resolved thread opens it again.
+		 */
+		reply: method(obj({ thread: str({ min: 1, max: 40 }), body: str({ min: 1, max: 8000 }) }), str()),
+		/** Removes the calling person's draft `id`. */
+		dropDraft: method(obj({ id: str({ min: 1, max: 40 }) })),
+		/**
+		 * Sends the calling person's drafts to the session's main agent as one message (the review must be in a
+		 * session, and the person may send there); answers how many went.
+		 */
+		send: method(undefined, int()),
+		/** Marks thread `thread` resolved (or open again: `open`). */
+		resolve: method(obj({ thread: str({ min: 1, max: 40 }), open: opt(bool()) })),
 	},
 	ticks: {
 		read: {
@@ -302,6 +349,12 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"marks",
 				"mark",
 				"unmark",
+				"comments",
+				"comment",
+				"reply",
+				"dropDraft",
+				"send",
+				"resolve",
 			],
 			atLeast: viewer,
 		},

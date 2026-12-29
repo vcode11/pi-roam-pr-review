@@ -225,6 +225,9 @@ export function whereSection(things: readonly HeldThing<typeof ReviewKind>[]): P
 							.map(markText)
 							.join("; ")}`,
 					);
+				const open = read.comments.value.filter((each) => each.thread === "" && each.state === "sent").length;
+				if (open > 0)
+					lines.push(`Open comment threads: ${open} (${agentTool(ReviewKind.name, "comments")} lists them).`);
 				if (focus.seq > 0)
 					lines.push(
 						`Your focus: ${focusText(focus.stop, focus.anchor, stops)}${highlightCount(focus.highlights.length)}`,

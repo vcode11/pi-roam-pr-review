@@ -13,7 +13,16 @@ import {
 	useCodeColors,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type CSSProperties, memo, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+	type CSSProperties,
+	memo,
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import type { HighlightRecord, NoteRecord } from "./contract.ts";
 import {
 	changedWords,
@@ -68,6 +77,7 @@ export const DiffBody = memo(function DiffBody({
 	layout,
 	highlights = NONE,
 	notes = NO_NOTES,
+	under = NO_UNDER,
 }: {
 	readonly patch: Patch;
 	readonly language: string | undefined;
@@ -76,6 +86,8 @@ export const DiffBody = memo(function DiffBody({
 	readonly highlights?: readonly ShownHighlight[];
 	/** This file's notes, drawn under their anchor's last line. */
 	readonly notes?: readonly NoteRecord[];
+	/** More to draw under lines: comment threads and the comment being written. */
+	readonly under?: readonly UnderItem[];
 }) {
 	const { rows } = patch;
 	const marksAt = useMemo(() => {
@@ -90,13 +102,22 @@ export const DiffBody = memo(function DiffBody({
 		return found;
 	}, [highlights]);
 	const notesAt = useMemo(() => {
-		const found = new Map<string, NoteRecord[]>();
-		for (const note of notes) {
-			const key = `${note.anchor.side}:${note.anchor.endLine ?? note.anchor.line}`;
-			found.set(key, [...(found.get(key) ?? []), note]);
-		}
+		const found = new Map<string, UnderItem[]>();
+		const add = (key: string, item: UnderItem) => found.set(key, [...(found.get(key) ?? []), item]);
+		for (const note of notes)
+			add(`${note.anchor.side}:${note.anchor.endLine ?? note.anchor.line}`, {
+				id: note.id,
+				side: note.anchor.side,
+				line: note.anchor.endLine ?? note.anchor.line,
+				node: (
+					<div className={styles.note} data-note={note.id}>
+						<Markdown text={note.markdown} />
+					</div>
+				),
+			});
+		for (const item of under) add(`${item.side}:${item.line}`, item);
 		return found;
-	}, [notes]);
+	}, [notes, under]);
 	const words = useMemo(() => changedWords(rows), [rows]);
 	const split = useMemo(() => (layout === "split" ? splitRows(rows) : undefined), [rows, layout]);
 	const count = split?.length ?? rows.length;
@@ -160,6 +181,15 @@ const NONE: readonly ShownHighlight[] = [];
 /** A highlight as the diff draws it: the agent's tones, or a person's mark (`person`, its `id`). */
 export type ShownHighlight = Omit<HighlightRecord, "tone"> & { readonly tone: string; readonly id?: string };
 const NO_NOTES: readonly NoteRecord[] = [];
+const NO_UNDER: readonly UnderItem[] = [];
+
+/** Something drawn under a line of the diff: a note, a comment thread, a comment being written. */
+export type UnderItem = {
+	readonly id: string;
+	readonly side: "old" | "new";
+	readonly line: number;
+	readonly node: ReactNode;
+};
 
 type MarksAt = ReadonlyMap<string, readonly Mark[]>;
 
@@ -169,25 +199,23 @@ function marksOf(marksAt: MarksAt, row: LineRow, side: Side): readonly Mark[] | 
 	return number === undefined ? undefined : marksAt.get(`${side}:${number}`);
 }
 
-/** The notes anchored to end on any of `lines` (either side), each once. */
-function notesUnder(notesAt: ReadonlyMap<string, readonly NoteRecord[]>, lines: readonly LineRow[]): NoteRecord[] {
-	const found = new Set<NoteRecord>();
+/** What is drawn under any of `lines` (either side), each once. */
+function notesUnder(notesAt: ReadonlyMap<string, readonly UnderItem[]>, lines: readonly LineRow[]): UnderItem[] {
+	const found = new Set<UnderItem>();
 	for (const each of lines) {
-		for (const note of each.old === undefined ? [] : (notesAt.get(`old:${each.old}`) ?? [])) found.add(note);
-		for (const note of each.new === undefined ? [] : (notesAt.get(`new:${each.new}`) ?? [])) found.add(note);
+		for (const item of each.old === undefined ? [] : (notesAt.get(`old:${each.old}`) ?? [])) found.add(item);
+		for (const item of each.new === undefined ? [] : (notesAt.get(`new:${each.new}`) ?? [])) found.add(item);
 	}
 	return [...found];
 }
 
-/** Notes drawn under a row: the agent's Markdown, diagrams included. */
-function Notes({ notes }: { readonly notes: readonly NoteRecord[] }) {
+/** What is drawn under a row: notes, threads, a comment being written. */
+function Notes({ notes }: { readonly notes: readonly UnderItem[] }) {
 	if (notes.length === 0) return null;
 	return (
 		<div className={styles.notes}>
-			{notes.map((note) => (
-				<div className={styles.note} data-note={note.id} key={note.id}>
-					<Markdown text={note.markdown} />
-				</div>
+			{notes.map((item) => (
+				<div key={item.id}>{item.node}</div>
 			))}
 		</div>
 	);

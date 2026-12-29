@@ -9,6 +9,7 @@ import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { DEFAULT_SETTINGS } from "../config.ts";
 import {
+	type CommentRecord,
 	type FocusRecord,
 	type MarkRecord,
 	type NoteRecord,
@@ -72,6 +73,7 @@ beforeEach(async () => {
 	status = standInValue<StatusRecord>({ kind: "ready" });
 	const madeByYou = standInValue(true);
 	const marks = standInValue<MarkRecord[]>([]);
+	const comments = standInValue<CommentRecord[]>([]);
 	const source = standInValue<"git" | "github">("git");
 	const tour = standInValue<StopRecord[]>([
 		{
@@ -122,6 +124,12 @@ beforeEach(async () => {
 					marks: () => marks.watch(self),
 					mark: async () => "m1",
 					unmark: async () => null,
+					comments: () => comments.watch(self),
+					comment: async () => "c1",
+					reply: async () => "r1",
+					dropDraft: async () => null,
+					send: async () => 0,
+					resolve: async () => null,
 					load: async () => {
 						loads += 1;
 						return { kind: "ready" as const };
