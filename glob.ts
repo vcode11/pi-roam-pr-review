@@ -20,7 +20,7 @@ export type Glob = { readonly steps: readonly Step[] };
  * `pattern` compiled with gitignore's rules for a path relative to the repository's root: `*` and `?` stay in one
  * folder, `**` crosses folders, `[...]` is a class (`!` or `^` negates it), `\` escapes; a pattern without a `/` (but at
  * its end) matches in any folder, one with a leading `/` at the root only. `undefined` for an invalid pattern: empty,
- * past `GLOB_MAX`, or a class with a reversed range.
+ * past `GLOB_MAX`, ending in a lone `\`, or a class with a reversed range or a POSIX class (`[[:digit:]]`).
  */
 export function compileGlob(pattern: string): Glob | undefined {
 	if (pattern.length === 0 || pattern.length > GLOB_MAX) return undefined;
@@ -29,16 +29,21 @@ export function compileGlob(pattern: string): Glob | undefined {
 	const steps: Step[] = anchored ? [] : [{ kind: "dirs" }];
 	for (let i = 0; i < p.length; i++) {
 		const c = p[i]!;
-		if (p.startsWith("**/", i) && (i === 0 || p[i - 1] === "/")) {
-			steps.push({ kind: "dirs" });
-			i += 2;
-		} else if (p.startsWith("**", i)) {
-			steps.push({ kind: "globstar" });
-			while (p[i + 1] === "*") i++;
-		} else if (c === "*") steps.push({ kind: "star" });
-		else if (c === "?") steps.push({ kind: "one" });
-		else if (c === "\\" && i + 1 < p.length) steps.push({ kind: "char", char: p[++i]! });
-		else if (c === "[") {
+		if (c === "*") {
+			let end = i;
+			while (p[end + 1] === "*") end++;
+			const alone = end > i && (i === 0 || p[i - 1] === "/") && (end + 1 === p.length || p[end + 1] === "/");
+			// `**` is special only as a whole folder name; any other run of stars is one `*`.
+			if (alone && p[end + 1] === "/") {
+				steps.push({ kind: "dirs" });
+				end++;
+			} else steps.push({ kind: alone ? "globstar" : "star" });
+			i = end;
+		} else if (c === "?") steps.push({ kind: "one" });
+		else if (c === "\\") {
+			if (i + 1 === p.length) return undefined;
+			steps.push({ kind: "char", char: p[++i]! });
+		} else if (c === "[") {
 			const parsed = parseClass(p, i);
 			if (parsed === "invalid") return undefined;
 			if (parsed === undefined) steps.push({ kind: "char", char: "[" });
@@ -51,7 +56,7 @@ export function compileGlob(pattern: string): Glob | undefined {
 	return { steps };
 }
 
-/** The class starting at `p[start]` (`[`) and the index of its `]`; none when unterminated; "invalid" for z-a. */
+/** The class starting at `p[start]` (`[`) and the index of its `]`; none when unterminated; "invalid" for z-a or `[:`. */
 function parseClass(
 	p: string,
 	start: number,
@@ -63,6 +68,7 @@ function parseClass(
 	let first = true;
 	while (i < p.length && (p[i] !== "]" || first)) {
 		first = false;
+		if (p[i] === "[" && p[i + 1] === ":") return "invalid";
 		let lo = p[i]!;
 		if (lo === "\\" && i + 1 < p.length) lo = p[++i]!;
 		if (p[i + 1] === "-" && i + 2 < p.length && p[i + 2] !== "]") {

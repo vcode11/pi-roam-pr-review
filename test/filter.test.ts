@@ -239,6 +239,8 @@ it("skips invalid .gitattributes and rule patterns instead of failing the open",
 	const attributes = new Attributes("[z-a] linguist-generated\n*.gen.txt linguist-generated\n");
 	assert.equal(attributes.generated("z"), false);
 	assert.equal(attributes.generated("x.gen.txt"), true);
+	assert.equal(new Attributes("x[[:digit:]] linguist-generated\n").generated("x1"), false);
+	assert.equal(globMatches("trailing\\", "trailing\\"), false);
 	const rules = { hide: ["[z-a]", "**/BUILD"], keep: ["[9-0]"], tests: "hide" as const };
 	assert.equal(hiddenReason(fileAt("a/BUILD"), rules, NO_ATTRIBUTES), "rule");
 });
@@ -263,6 +265,10 @@ it("follows gitignore glob semantics for *, ?, **, classes and anchoring", () =>
 		["\\*x", "*x", true],
 		["\\*x", "ax", false],
 		["[unclosed", "[unclosed", true],
+		["a**b", "axxb", true],
+		["a**b", "ax/xb", false],
+		["**foo", "x/afoo", true],
+		["**", "a/b/c", true],
 	];
 	for (const [glob, path, want] of cases) assert.equal(globMatches(glob, path), want, `${glob} on ${path}`);
 });
@@ -290,4 +296,12 @@ copy to b.txt
 			["b.txt", "a.txt", "copied", 1, 1],
 		],
 	);
+});
+
+it("gives each path its own .gitattributes budget instead of silently showing generated files late in a big PR", () => {
+	const lines = Array.from({ length: 20 }, (_, i) => `dir${i}/** linguist-generated`).join("\n");
+	const attributes = new Attributes(`${lines}\n*.gen.ts linguist-generated\n`);
+	for (let i = 0; i < 5000; i++)
+		assert.equal(attributes.generated(`src/module${i}/file${i}.gen.ts`), true, `file ${i}`);
+	assert.equal(attributes.exhausted, false);
 });

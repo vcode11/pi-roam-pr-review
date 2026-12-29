@@ -62,7 +62,7 @@ it("diffs in the checkout from the merge base to the pinned head", async () => {
 	assert.ok(
 		calls.some((c) =>
 			c.includes(
-				`diff --no-color --no-ext-diff --no-textconv --no-relative --src-prefix=a/ --dst-prefix=b/ --find-renames ${MERGE_BASE} ${HEAD}`,
+				`diff --no-color --no-ext-diff --no-textconv --no-relative --src-prefix=a/ --dst-prefix=b/ --submodule=short --find-renames ${MERGE_BASE} ${HEAD}`,
 			),
 		),
 	);
@@ -88,6 +88,7 @@ it("uses GitHub's diff outside a checkout of the PR's repository", async () => {
 	assert.equal(read.pr.mergeBase, MERGE_BASE);
 	assert.equal(read.files.length, 1);
 	assert.equal(read.attributes, "");
+	assert.match(read.notes[0]!, /no checkout with a remote for o\/r/);
 });
 
 it("refuses a GitHub file list read across a head change", async () => {
@@ -209,7 +210,8 @@ it("turns off filter drivers and user diff settings that would change the stored
 		"color.ui=false",
 	])
 		assert.ok(diff.includes(part), part);
-	assert.ok(diff.includes("core.sshCommand=ssh -o BatchMode=yes"));
+	assert.ok(diff.includes("--submodule=short"));
+	assert.ok(!diff.includes("core.sshCommand"));
 });
 
 it("refuses a git diff past the file limit before making a review", async () => {
@@ -257,4 +259,27 @@ it("does not mark GitHub's rename-only and empty files cut, and quotes header pa
 	assert.ok(read.files[2]!.patch.startsWith('diff --git "a/q\\"uote.txt" "b/q\\"uote.txt"\n'));
 	assert.equal(gitQuote("café/x y.go"), "café/x y.go");
 	assert.equal(gitQuote("a\tb"), '"a\\tb"');
+});
+
+it("says why it fell back to GitHub when the checkout's fetch failed, and ignores look-alike hosts", async () => {
+	const { run, calls } = fake((argv) => {
+		const s = argv.join(" ");
+		if (s.startsWith("gh pr view")) return { stdout: VIEW };
+		if (s.endsWith("remote -v"))
+			return { stdout: "evil\thttps://notgithub.com/o/r (fetch)\norigin\tgit@github.com:o/r.git (fetch)\n" };
+		if (s.includes("cat-file -e")) return { exitCode: 1 };
+		if (s.includes(" fetch ")) return { exitCode: 128 };
+		if (s.includes("/compare/")) return { stdout: MERGE_BASE };
+		if (s.includes("/files?"))
+			return {
+				stdout: JSON.stringify([
+					{ filename: "x.go", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
+				]),
+			};
+		return undefined;
+	});
+	const read = await readPullRequest(run, "o/r#7");
+	assert.equal(read.source, "github");
+	assert.match(read.notes[0]!, /head commit could not be fetched from origin/);
+	assert.ok(!calls.some((c) => c.includes("-- evil")));
 });

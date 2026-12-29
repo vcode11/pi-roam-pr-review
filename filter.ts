@@ -82,8 +82,8 @@ export function hiddenReason(file: FileDiff, rules: FilterRules, attributes: Att
 /** At most this many `linguist-generated` rules are read from a `.gitattributes`. */
 const ATTRIBUTE_RULES_MAX = 2000;
 
-/** The matching work one review's `.gitattributes` may cost (path characters times pattern steps). */
-const ATTRIBUTE_WORK_MAX = 50_000_000;
+/** The matching work one path may cost against a `.gitattributes` (path characters times pattern steps, all rules). */
+const ATTRIBUTE_WORK_MAX = 5_000_000;
 
 /**
  * The `linguist-generated` rules of a repository's root `.gitattributes`, the last match winning as in git. Invalid
@@ -91,7 +91,6 @@ const ATTRIBUTE_WORK_MAX = 50_000_000;
  */
 export class Attributes {
 	readonly #rules: readonly { readonly glob: Glob; readonly generated: boolean }[];
-	#work = 0;
 	#exhausted = false;
 
 	constructor(text: string) {
@@ -111,16 +110,17 @@ export class Attributes {
 		this.#rules = rules;
 	}
 
-	/** Whether the rules stopped applying because matching cost too much. */
+	/** Whether some path was not fully checked because matching it cost too much. */
 	get exhausted(): boolean {
 		return this.#exhausted;
 	}
 
 	generated(path: string): boolean {
+		let work = 0;
 		for (let i = this.#rules.length - 1; i >= 0; i--) {
 			const rule = this.#rules[i]!;
-			this.#work += (path.length + 1) * (rule.glob.steps.length + 1);
-			if (this.#work > ATTRIBUTE_WORK_MAX) {
+			work += (path.length + 1) * (rule.glob.steps.length + 1);
+			if (work > ATTRIBUTE_WORK_MAX) {
 				this.#exhausted = true;
 				return false;
 			}

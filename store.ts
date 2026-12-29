@@ -13,10 +13,8 @@ import {
 	type PiRoamPrincipal,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { PATCHES_MAX, PatchList, PatchSchema, RepoPath } from "./contract.ts";
+import { PATCHES_MAX, PatchList, PatchSchema, RepoPath, ReviewId } from "./contract.ts";
 import { reviewsPlugin } from "./plugin.ts";
-
-const Review = str({ min: 1, max: 200 });
 
 /** Every review's patches, keyed by the review's thing id and the file's path. */
 export const PatchesStore = reviewsPlugin.local("patches", {
@@ -24,25 +22,25 @@ export const PatchesStore = reviewsPlugin.local("patches", {
 	params: {},
 	members: {
 		/** File `path`'s patch in review `review`; refused when it is not stored. */
-		read: method(obj({ review: Review, path: RepoPath }), PatchSchema),
+		read: method(obj({ review: ReviewId, path: RepoPath }), PatchSchema),
 		/** Stores `patches` in review `review` (a path again replaces its patch); refused past `PATCHES_MAX` in all. */
-		add: method(obj({ review: Review, patches: PatchList }), obj({ count: int(), chars: int() })),
+		add: method(obj({ review: ReviewId, patches: PatchList }), obj({ count: int(), chars: int() })),
 		/** How many patches review `review` has stored, and their size. */
-		stored: method(obj({ review: Review }), obj({ count: int(), chars: int() })),
+		stored: method(obj({ review: ReviewId }), obj({ count: int(), chars: int() })),
 		/** Removes review `review`'s patches. Safe to repeat. */
-		clear: method(obj({ review: Review })),
+		clear: method(obj({ review: ReviewId })),
 	},
 });
 
 const Patches = reviewsPlugin.table("patches", {
 	version: 1,
-	columns: { review: str(), path: str(), text: str(), cut: bool() },
+	columns: { review: ReviewId, path: str(), text: str(), cut: bool() },
 	key: ["review", "path"],
 });
 
 const Totals = reviewsPlugin.table("totals", {
 	version: 1,
-	columns: { review: str(), count: int(), chars: int() },
+	columns: { review: ReviewId, count: int(), chars: int() },
 	key: ["review"],
 });
 

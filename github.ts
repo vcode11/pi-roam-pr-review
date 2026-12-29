@@ -45,6 +45,8 @@ export type PullRequestRead = {
 	readonly files: readonly FileDiff[];
 	readonly attributes: string;
 	readonly source: "git" | "github";
+	/** Why the diff came from GitHub though a checkout was looked for, and other things the agent should know. */
+	readonly notes: readonly string[];
 };
 
 /** A PR named by a URL (`https://github.com/o/r/pull/12`), `o/r#12`, or a number in the folder's repository. */
@@ -95,11 +97,14 @@ export async function readPullRequest(run: Run, ref: string): Promise<PullReques
 		throw new Error("gh answered no base or head commit for the PR.");
 	const git = await hardenedGit(run);
 	const remote = await remoteOf(git, prRepo);
+	let why = `The folder is no checkout with a remote for ${prRepo}: GitHub's files API was used.`;
 	if (remote !== undefined) {
 		const read = await readWithGit(git, remote, base);
-		if (read !== undefined) return read;
+		if (typeof read !== "string") return read;
+		why = `Git in the checkout failed (${read}): GitHub's files API was used.`;
 	}
-	return readWithGitHub(run, base, meta.changedFiles);
+	const read = await readWithGitHub(run, base, meta.changedFiles);
+	return { ...read, notes: [why, ...read.notes] };
 }
 
 type GhPullRequest = {
@@ -127,8 +132,9 @@ async function remoteOf(git: Git, repo: string): Promise<string | undefined> {
 	const remotes = await git(["remote", "-v"]);
 	if (remotes.exitCode !== 0) return undefined;
 	for (const line of remotes.stdout.split("\n")) {
-		const m = /^(\S+)\s+\S*github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s+\(fetch\)$/.exec(line.trim());
-		if (m && m[2]!.toLowerCase() === repo.toLowerCase()) return m[1];
+		const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+		const url = m === null ? null : /(?:^|[@/])github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(m[2]!);
+		if (url !== null && url[1]!.toLowerCase() === repo.toLowerCase()) return m![1];
 	}
 	return undefined;
 }
@@ -139,7 +145,7 @@ type Git = (args: readonly string[], limit?: number, timeoutMs?: number) => Prom
 
 /**
  * Options every git command runs with: no optional locks, literal pathspecs, no pager, colour, external diff or fsmonitor,
- * fixed path prefixes, no prompt for credentials (ssh in batch mode). As Pi Roam's `plugins/git/git-run.ts`.
+ * fixed path prefixes, no interactive credential prompt. As Pi Roam's `plugins/git/git-run.ts`.
  */
 const GIT_OPTIONS = [
 	"--no-optional-locks",
@@ -160,8 +166,6 @@ const GIT_OPTIONS = [
 	"diff.relative=false",
 	"-c",
 	"color.ui=false",
-	"-c",
-	"core.sshCommand=ssh -o BatchMode=yes",
 	"-c",
 	"credential.interactive=false",
 ];
@@ -189,17 +193,25 @@ async function hardenedGit(run: Run): Promise<Git> {
 	return (args, limit, timeoutMs) => raw([...filters, ...args], limit, timeoutMs);
 }
 
-/** The diff from a checkout with remote `remote` for the PR's repository; none when the commits can't be fetched. */
-async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequestRead | undefined> {
+/** The diff from a checkout with remote `remote` for the PR's repository; why not, when the commits can't be read. */
+async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequestRead | string> {
 	const has = async (sha: string) => (await git(["cat-file", "-e", `${sha}^{commit}`])).exitCode === 0;
 	const fetch = (refspec: string) => git(["fetch", "--no-tags", "--quiet", "--", remote, refspec], SMALL, FETCH_MS);
-	if (!(await has(pr.headSha))) await fetch(`refs/pull/${pr.number}/head`);
-	if (!(await has(pr.headSha))) await fetch(pr.headSha);
-	if (!(await has(pr.baseSha))) await fetch(pr.baseSha);
-	if (!(await has(pr.baseSha))) await fetch(`refs/heads/${pr.baseRef}`);
-	if (!(await has(pr.headSha)) || !(await has(pr.baseSha))) return undefined;
+	let failure = "";
+	const fetchUntil = async (sha: string, refspecs: readonly string[]) => {
+		for (const refspec of refspecs) {
+			if (await has(sha)) return true;
+			const out = await fetch(refspec);
+			if (out.exitCode !== 0) failure = out.stderr.trim().split("\n")[0] ?? "";
+		}
+		return has(sha);
+	};
+	if (!(await fetchUntil(pr.headSha, [`refs/pull/${pr.number}/head`, pr.headSha])))
+		return `the head commit could not be fetched from ${remote}${failure ? `: ${failure}` : ""}`;
+	if (!(await fetchUntil(pr.baseSha, [pr.baseSha, `refs/heads/${pr.baseRef}`])))
+		return `the base commit could not be fetched from ${remote}${failure ? `: ${failure}` : ""}`;
 	const mergeBase = (await git(["merge-base", pr.baseSha, pr.headSha])).stdout.trim();
-	if (!SHA.test(mergeBase)) return undefined;
+	if (!SHA.test(mergeBase)) return "the base and head have no merge base";
 	const diff = await git(
 		[
 			"diff",
@@ -209,6 +221,7 @@ async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequ
 			"--no-relative",
 			"--src-prefix=a/",
 			"--dst-prefix=b/",
+			"--submodule=short",
 			"--find-renames",
 			mergeBase,
 			pr.headSha,
@@ -227,6 +240,7 @@ async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequ
 		files,
 		attributes: attributes.exitCode === 0 && !attributes.cut ? attributes.stdout : "",
 		source: "git",
+		notes: [],
 	};
 }
 
@@ -289,6 +303,7 @@ async function readWithGitHub(run: Run, pr: Base, expectedFiles: number): Promis
 		files,
 		attributes: attributes.exitCode === 0 ? attributes.stdout : "",
 		source: "github",
+		notes: [],
 	};
 }
 

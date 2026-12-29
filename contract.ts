@@ -121,4 +121,4 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 });
 
 export type ReviewId = IdOf<typeof ReviewKind>;
-export const ReviewId = str<ReviewId>({ min: 1, max: 200 });
+export const ReviewId = str<ReviewId>();

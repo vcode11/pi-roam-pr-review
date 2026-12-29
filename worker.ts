@@ -4,6 +4,7 @@
 import {
 	agentTool,
 	arr,
+	awaitWithContext,
 	bool,
 	type Context,
 	type Ctx,
@@ -20,6 +21,7 @@ import {
 	ThingsList,
 	Workspace,
 	WorkspaceId,
+	withAbortSignal,
 	withCancel,
 } from "@earendil-works/pi-roam/v1";
 import { conversationKey, type Location } from "@earendil-works/pi-roam/v1/harness";
@@ -69,12 +71,14 @@ const BATCH_MAX = 512 * 1024;
 
 const STDERR_MAX = 4096;
 
-/** The environment of every command: nothing prompts or opens a dialog, no system git configuration (as `git-run.ts`). */
+/**
+ * The environment of every command: nothing prompts or opens a dialog (as `git-run.ts`). The system git configuration
+ * stays: a credential helper for fetches often lives there.
+ */
 const RUN_ENV: Record<string, string> = {
 	GIT_OPTIONAL_LOCKS: "0",
 	GIT_NO_LAZY_FETCH: "1",
 	GIT_TERMINAL_PROMPT: "0",
-	GIT_CONFIG_NOSYSTEM: "1",
 	GIT_PAGER: "cat",
 	GIT_ASKPASS: "",
 	SSH_ASKPASS: "",
@@ -97,10 +101,16 @@ export default defineFacet((host) => {
 
 type HarnessRegistry = { readonly value: OpenHarness | undefined };
 
-/** Opens under way on this worker, by place and PR: a second open of the same PR waits for the first. */
-const opening = new Map<string, Promise<OpenAnswer>>();
+/**
+ * Opens under way on this worker, by place and PR: a second open of the same PR waits for the first. The work runs in
+ * a context of its own, cancelled only when every caller waiting on it has gone.
+ */
+const opening = new Map<
+	string,
+	{ readonly answer: Promise<OpenAnswer>; waiters: number; readonly cancel: () => void }
+>();
 
-type OpenAnswer = { readonly review: ReviewId } & ReviewSummary;
+type OpenAnswer = { readonly review: ReviewId; readonly notes: string[] } & ReviewSummary;
 
 function openTool(here: SessionObjects["here"], harness: HarnessRegistry) {
 	return defineTool({
@@ -117,7 +127,7 @@ function openTool(here: SessionObjects["here"], harness: HarnessRegistry) {
 			workspace: opt(WorkspaceId),
 			folder: opt(str({ min: 1, max: 4096 })),
 		}),
-		structuredOutputSchema: obj({ review: ReviewId, ...ReviewSummaryFields }),
+		structuredOutputSchema: obj({ review: ReviewId, notes: arr(str()), ...ReviewSummaryFields }),
 		execute: async ({ pr: ref, workspace, folder }, api, context) => {
 			const open = harness.value;
 			if (open === undefined) throw invalid("args", "The session's harness is not open yet.");
@@ -126,17 +136,41 @@ function openTool(here: SessionObjects["here"], harness: HarnessRegistry) {
 			const at = folder === undefined ? location : await placed(open, location.machine, folder, context);
 			const env = await open.env(at, context);
 			if (env === undefined) throw invalid("args", `You can't work on the machine of ${at.folder} now.`);
-			const run: Run = (argv, options) => capture(env, at.folder, argv, options, context);
 			const parsed = parsePullRequestRef(ref);
-			const key = `${workspace ?? here.info.value.workspace}|${parsed.repo ?? at.folder}#${parsed.number}`;
+			const key = `${workspace ?? here.info.value.workspace}|${(parsed.repo ?? at.folder).toLowerCase()}#${parsed.number}`;
 			let pending = opening.get(key);
 			if (pending === undefined) {
-				pending = openReview(here, workspace, run, ref, context).finally(() => opening.delete(key));
+				const own = new AbortController();
+				const shared = detached(context, own.signal);
+				const run: Run = (argv, options) => capture(env, at.folder, argv, options, shared);
+				const answer = openReview(here, workspace, run, ref, shared).finally(() => opening.delete(key));
+				pending = { answer, waiters: 0, cancel: () => own.abort(new Error("every caller went away")) };
 				opening.set(key, pending);
 			}
-			return answered(await pending);
+			const waiting = pending;
+			waiting.waiters++;
+			try {
+				return answered(await awaitWithContext(waiting.answer, context));
+			} finally {
+				waiting.waiters--;
+				if (waiting.waiters === 0 && context.abortSignal?.aborted) waiting.cancel();
+			}
 		},
 	});
+}
+
+/**
+ * `context`'s values (the worker's host for `chord()` among them) with `signal` as its only cancellation, not
+ * `context`'s: for work that outlives the call that started it.
+ */
+function detached(context: Context, signal: AbortSignal): Context {
+	const values: Context = {
+		abortSignal: undefined,
+		telemetry: context.telemetry,
+		value: (key) => context.value(key),
+		toString: () => `${context}.Detached`,
+	};
+	return withAbortSignal(signal, values);
 }
 
 /** Location `folder` on `machine` as the agents' environment there places it; refused where they may not work. */
@@ -158,6 +192,11 @@ async function openReview(
 	const read = await readPullRequest(run, ref);
 	const attributes = new Attributes(read.attributes);
 	const files: ReviewFileRecord[] = read.files.map((file) => fileRecord(file, attributes));
+	const notes = [...read.notes];
+	if (attributes.exhausted)
+		notes.push(
+			"Some paths cost too much to match against .gitattributes; those paths were not checked for linguist-generated.",
+		);
 	const patches = [...batches(read.files)];
 	const chars = patches.flat().reduce((sum, { patch }) => sum + patch.text.length, 0);
 	if (chars > PATCHES_MAX)
@@ -166,8 +205,10 @@ async function openReview(
 			`The PR's patches are ${Math.ceil(chars / (1024 * 1024))} MiB in total; a review holds at most ${PATCHES_MAX / (1024 * 1024)} MiB.`,
 		);
 	return chord(async (ctx) => {
-		const found = await readyReview(here, workspace, read.pr, ctx);
+		const { found, stale } = await reviewsOf(here, workspace, read.pr, ctx);
 		if (found !== undefined) return found;
+		// Not ready and not opened on this worker now: an open that died; its write key is gone with it.
+		for (const review of stale) await removeQuietly(here, workspace, review, context);
 		const key = randomKey();
 		const review = await makeAsAgents(
 			here,
@@ -189,20 +230,21 @@ async function openReview(
 			for (const batch of patches) await writer.addPatches({ key, patches: batch }, ctx);
 			await writer.markReady({ key }, ctx);
 		} catch (error) {
-			await removeQuietly(here, workspace, review, ctx);
+			await removeQuietly(here, workspace, review, context);
 			throw error;
 		}
-		return { review, ...reviewSummary(read.pr, files, read.source) };
+		return { review, notes, ...reviewSummary(read.pr, files, read.source) };
 	}, context);
 }
 
-/** A ready review of `pr` at its head in the place, as the agents can read it; none. */
-async function readyReview(
+/** The reviews of `pr` at its head in the place, as the agents can read them: a ready one, and those never ready. */
+async function reviewsOf(
 	here: SessionObjects["here"],
 	workspace: WorkspaceId | undefined,
 	pr: PullRequestRecord,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<OpenAnswer | undefined> {
+): Promise<{ readonly found: OpenAnswer | undefined; readonly stale: readonly ReviewId[] }> {
+	const stale: ReviewId[] = [];
 	const at = workspace ?? here.info.value.workspace;
 	const list = await ctx.get(ThingsList, { workspace: at, kind: ReviewKind.name, from: "here" });
 	const watched = await list.list.watch(ctx);
@@ -214,30 +256,42 @@ async function readyReview(
 		if (review === undefined) continue;
 		const found = await getThingWith(ReviewKind, review, "read", ctx);
 		const stored = found.pr.value;
-		if (
-			found.ready.value &&
+		const same =
 			stored.repo.toLowerCase() === pr.repo.toLowerCase() &&
 			stored.number === pr.number &&
-			stored.headSha === pr.headSha
-		)
-			return { review, ...reviewSummary(stored, found.files.value, found.source.value) };
+			stored.headSha === pr.headSha;
+		if (!same) continue;
+		if (!found.ready.value) {
+			stale.push(review);
+			continue;
+		}
+		const answer = { review, notes: [], ...reviewSummary(stored, found.files.value, found.source.value) };
+		return { found: answer, stale };
 	}
-	return undefined;
+	return { found: undefined, stale };
 }
 
-/** Removes a review whose patches could not all be stored, where the agents may; else it stays, never ready. */
+/**
+ * Removes a review whose patches can't all be stored, where the agents may, in a call scope of its own (the open's may
+ * be cancelled); else it stays, never ready, until a later open of the same head removes it.
+ */
 async function removeQuietly(
 	here: SessionObjects["here"],
 	workspace: WorkspaceId | undefined,
 	review: ReviewId,
-	ctx: Ctx<PiRoamPrincipal>,
+	context: Context,
 ) {
 	try {
-		const place =
-			workspace === undefined || workspace === here.info.value.workspace
-				? here
-				: await ctx.get(Workspace, { workspace });
-		await place.removeThing?.({ thing: review }, ctx);
+		await chord(
+			async (ctx) => {
+				const place =
+					workspace === undefined || workspace === here.info.value.workspace
+						? here
+						: await ctx.get(Workspace, { workspace });
+				await place.removeThing?.({ thing: review }, ctx);
+			},
+			detached(context, AbortSignal.timeout(30_000)),
+		);
 	} catch {
 		// The open's own failure is the one to report.
 	}
