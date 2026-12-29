@@ -112,8 +112,10 @@ export function serveReviews(
 			const views = store.views.at(thing);
 			let paths: ReadonlySet<string> | undefined;
 			const has = (path: string) => {
-				paths ??= new Set(files.value.value.map((file) => file.path));
-				return paths.has(path);
+				// Kept only once ready: before a load stores the files there are none to know.
+				const known = paths ?? new Set(files.value.value.map((file) => file.path));
+				if (ready.value.value) paths = known;
+				return known.has(path);
 			};
 			const indexes = new Map<string, Promise<LineIndex>>();
 			const indexOf = (path: string, ctx: Ctx<PiRoamPrincipal>) => {

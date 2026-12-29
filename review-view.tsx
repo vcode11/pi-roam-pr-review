@@ -183,7 +183,8 @@ function ReadyReview({
 	const [chosen, setChosen] = usePageSlot(DiffLayout);
 	const [request, setRequest] = usePageSlot(LineRequest, thing);
 	const [stop, setStop] = useState<number | undefined>(focus.stop);
-	const followed = useRef<number | undefined>(undefined);
+	// The focus the page opened with is old news: follow only the next go.
+	const followed = useRef<number | undefined>(focus.seq);
 	// Follow the agent only when its focus changes (a `go`), never against the person's own scrolling in between.
 	useEffect(() => {
 		if (followed.current === focus.seq) return;
@@ -424,7 +425,8 @@ function HiddenFiles({
 
 /** Whether `ref`'s element is at least `min` pixels wide, followed as it resizes. */
 function useWide(ref: RefObject<HTMLElement | null>, min: number): boolean {
-	const [wide, setWide] = useState(true);
+	// Before the view is measured, the window's width is the best guess: a phone never draws split for a frame.
+	const [wide, setWide] = useState(() => typeof window === "undefined" || window.innerWidth >= min);
 	useLayoutEffect(() => {
 		const element = ref.current;
 		if (element === null) return;

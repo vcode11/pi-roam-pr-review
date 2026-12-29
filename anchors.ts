@@ -26,12 +26,17 @@ type Lines = {
 	readonly endLine?: number | undefined;
 };
 
-/** Why `anchor` is not lines of the patch; none when it is. */
+/** At most this many lines in one anchor. */
+const LINES_MAX = 2000;
+
+/** Why `anchor` is not lines of the patch (each of its lines shown in the diff); none when it is. */
 export function anchorProblem(index: LineIndex, anchor: Lines): string | undefined {
 	const lines = index[anchor.side];
 	const end = anchor.endLine ?? anchor.line;
 	if (end < anchor.line) return `${anchor.path}: endLine ${end} is before line ${anchor.line}.`;
-	for (const line of [anchor.line, end])
+	if (end - anchor.line > LINES_MAX) return `${anchor.path}: at most ${LINES_MAX} lines in one anchor.`;
+	// Every line, not only the ends: a range across the gap between two hunks names lines the diff doesn't show.
+	for (let line = anchor.line; line <= end; line++)
 		if (!lines.has(line))
 			return `${anchor.path} has no line ${line} on the ${anchor.side} side in the diff; ${nearby(lines, line)}`;
 	return undefined;

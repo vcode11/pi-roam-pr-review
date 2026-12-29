@@ -137,8 +137,9 @@ function whereTool() {
 		name: "where",
 		description:
 			`Where each person is in a review (${REVIEW_FROM}) as data: the file and lines on screen, the selection ` +
-			"(lines, columns within one line, its text), the stop they are at (0-based), and when they reported it; " +
-			"also your current focus. Your prompt already shows this before each request; use this in a script.",
+			"(lines, columns within one line, its text), the stop they are at (1-based, as go takes it), and when they " +
+			"reported it; also your current focus and the people's marks. Your prompt already shows this before each " +
+			"request; use this in a script.",
 		parameters: obj({ review: ReviewId }),
 		structuredOutputSchema: obj({
 			people: arr(PersonViewSchema),
@@ -150,9 +151,14 @@ function whereTool() {
 			answered(
 				await chord(async (ctx) => {
 					const ref = await getThingWith(ReviewKind, review, "read", ctx);
+					const focus = ref.focus.value;
 					return {
-						people: Object.values(ref.people.value),
-						focus: ref.focus.value,
+						people: Object.values(ref.people.value).map((person) =>
+							person.view.stop === undefined
+								? person
+								: { ...person, view: { ...person.view, stop: person.view.stop + 1 } },
+						),
+						focus: focus.stop === undefined ? focus : { ...focus, stop: focus.stop + 1 },
 						stops: ref.tour.value.length,
 					};
 				}, context),

@@ -1,6 +1,7 @@
 // The diff view's rows: numbering across hunks, split pairing, word changes, and pieces.
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { anchorProblem, lineIndex } from "../anchors.ts";
 import { changedWords, type LineRow, pieces, readPatch, splitRows, wordRanges } from "../lines.ts";
 
 const PATCH = `diff --git a/x.go b/x.go
@@ -89,5 +90,14 @@ it("cuts a line at token, word and highlight bounds without losing or repeating 
 			["wo", "#a"],
 			[" :", "#b"],
 		],
+	);
+});
+
+it("refuses an anchor across the gap between two hunks, since the diff never shows those lines", () => {
+	const index = lineIndex(PATCH);
+	assert.equal(anchorProblem(index, { path: "x.go", side: "new", line: 3, endLine: 6 }), undefined);
+	assert.match(
+		anchorProblem(index, { path: "x.go", side: "new", line: 6, endLine: 41 }) ?? "",
+		/no line 7 on the new side/,
 	);
 });
