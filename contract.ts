@@ -248,15 +248,16 @@ export const CommentSchema = obj({
 	line: int({ min: 1 }),
 	endLine: int({ min: 1 }),
 	quote: str({ max: 2000 }),
-	body: str({ min: 1, max: 8000 }),
+	body: str({ min: 1, max: 4000 }),
 	author: CommentAuthorSchema,
 	state: oneOf("draft", "sent", "resolved"),
 	at: int({ min: 0 }),
 });
 export type CommentRecord = Static<typeof CommentSchema>;
 
-/** At most this many comments in a review. */
-export const COMMENTS_MAX = 500;
+/** At most this many comments in a review, all authors together, and per author. */
+export const COMMENTS_MAX = 1000;
+export const COMMENTS_PER_AUTHOR = 200;
 
 /** A review: the PR, its files, and whether every patch is stored. */
 export const ReviewKind = reviewsPlugin.thing("review", {
@@ -317,15 +318,18 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 		/** Removes the calling person's mark `id`. */
 		unmark: method(obj({ id: str({ min: 1, max: 40 }) })),
 		/** A person's draft comment on `anchor`'s lines (answers its id), its lines' text quoted by the server. */
-		comment: method(obj({ anchor: AnchorSchema, body: str({ min: 1, max: 8000 }) }), str()),
+		comment: method(obj({ anchor: AnchorSchema, body: str({ min: 1, max: 4000 }) }), str()),
 		/**
 		 * A reply in thread `thread` (answers its id): a person's is a draft, the agents' is sent at once. Replying
 		 * to a resolved thread opens it again.
 		 */
-		reply: method(obj({ thread: str({ min: 1, max: 40 }), body: str({ min: 1, max: 8000 }) }), str()),
+		reply: method(obj({ thread: str({ min: 1, max: 40 }), body: str({ min: 1, max: 4000 }) }), str()),
 		/** Removes the calling person's draft `id`. */
 		dropDraft: method(obj({ id: str({ min: 1, max: 40 }) })),
-		/** Removes comment `id`, the caller's own (a thread's first takes its replies with it). */
+		/**
+		 * Removes comment `id`, the caller's own; a thread's first comment with others' replies stays as a "deleted" stub,
+		 * so their words keep their place.
+		 */
 		removeComment: method(obj({ id: str({ min: 1, max: 40 }) })),
 		/**
 		 * Sends the calling person's drafts to the session's main agent as one message (the review must be in a
@@ -355,9 +359,21 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"here",
 				"settings",
 				"marks",
+				"comments",
+			],
+			atLeast: viewer,
+		},
+		write: {
+			label: messages.message("tickWrite"),
+			gives: [
+				"read",
+				"load",
+				"setTour",
+				"go",
+				"highlight",
+				"note",
 				"mark",
 				"unmark",
-				"comments",
 				"comment",
 				"reply",
 				"dropDraft",
@@ -365,11 +381,6 @@ export const ReviewKind = reviewsPlugin.thing("review", {
 				"send",
 				"resolve",
 			],
-			atLeast: viewer,
-		},
-		write: {
-			label: messages.message("tickWrite"),
-			gives: ["read", "load", "setTour", "go", "highlight", "note"],
 			atLeast: participant,
 		},
 	},

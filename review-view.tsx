@@ -231,8 +231,8 @@ function ReadyReview({
 	const action = useAction(held);
 	const selection = useSelectionBar(root);
 	const [, setAsk] = usePageSlot(AskRequest);
-	const mark = held.can.read?.mark;
-	const unmark = held.can.read?.unmark;
+	const mark = held.can.write?.mark;
+	const unmark = held.can.write?.unmark;
 	const markSelection = useCallback(() => {
 		if (selection === undefined || mark === undefined) return;
 		void action.overlap((ctx) => mark({ selection: selection.record }, ctx));
@@ -264,7 +264,7 @@ function ReadyReview({
 		if (found !== undefined) void action.overlap((ctx) => unmark({ id: found.id }, ctx));
 	}, [unmark, selection, marks, action]);
 	const [writing, setWriting] = useState<AnchorRecord>();
-	const can = held.can.read;
+	const can = held.can.write;
 	const startComment = useCallback(() => {
 		if (selection === undefined) return;
 		const { path, side, line, endLine } = selection.record;

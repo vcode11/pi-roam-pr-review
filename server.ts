@@ -24,6 +24,7 @@ import { ReviewsFile, serveUserFile, userLevel } from "./config-server.ts";
 import {
 	type AnchorRecord,
 	COMMENTS_MAX,
+	COMMENTS_PER_AUTHOR,
 	type CommentRecord,
 	CommentSchema,
 	type FocusRecord,
@@ -271,6 +272,7 @@ export function serveReviews(
 				},
 				reply: async ({ thread, body }, ctx) => {
 					const root = threadOf(thread);
+					if (root.state === "draft") throw invalid("args", "That thread is a draft: it is not sent yet.");
 					const author = writer(ctx);
 					const id = newId("r");
 					await addComment(
@@ -304,7 +306,18 @@ export function serveReviews(
 					const found = comments.value.value.find((each) => each.id === id);
 					if (found === undefined) throw invalid("args", `The review has no comment ${id}.`);
 					if (found.author.key !== callerKey) throw invalid("args", "Only who wrote a comment removes it.");
-					await comments.update((current) => current.filter((each) => each.id !== id && each.thread !== id), ctx);
+					const others = comments.value.value.some((each) => each.thread === id && each.author.key !== callerKey);
+					await comments.update(
+						(current) =>
+							others
+								? current.map((each) =>
+										each.id === id
+											? { ...each, body: "This comment was deleted by its author.", quote: "" }
+											: each,
+									)
+								: current.filter((each) => each.id !== id && each.thread !== id),
+						ctx,
+					);
 					return null;
 				},
 				send: async (ctx) => {

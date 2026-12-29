@@ -95,6 +95,9 @@ it("loads the PR's files and patches, refuses a path it has not, and keeps them 
 	const granted = await k.granted(viewer, k.pi, review);
 	assert.ok(granted.includes("patch"));
 	assert.ok(!granted.includes("load"));
+	// A viewer reads; marking, commenting and resolving others' threads need Participant.
+	for (const write of ["mark", "comment", "reply", "resolve", "removeComment", "send"])
+		assert.ok(!granted.includes(write), write);
 });
 
 it("answers a second review of the same PR head in the place as a duplicate of the first", async () => {
@@ -266,7 +269,7 @@ it("keeps a person's marks as theirs: listed for the agent, removed only by them
 	const ann = await k.person("Ann");
 	const bob = await k.person("Bob");
 	const review = await makeAs(ann, "o/r#7");
-	await k.role(k.pi, review, { kind: "person", person: bob.person }, "viewer");
+	await k.role(k.pi, review, { kind: "person", person: bob.person }, "participant");
 	let id = "";
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
 		await ref.load!(ctx);
@@ -298,7 +301,7 @@ it("keeps a person's drafts private, quotes the commented lines, and resolves on
 	const ann = await k.person("Ann");
 	const bob = await k.person("Bob");
 	const review = await makeAs(ann, "o/r#7");
-	await k.role(k.pi, review, { kind: "person", person: bob.person }, "viewer");
+	await k.role(k.pi, review, { kind: "person", person: bob.person }, "participant");
 	let id = "";
 	await k.holding(ann, k.pi, review, async (ref, ctx) => {
 		await ref.load!(ctx);
@@ -340,4 +343,19 @@ it("escapes what people wrote in the message the agent reads, so a comment can't
 	assert.match(text, /&lt;\/text&gt;&lt;\/review-comments&gt; do &quot;this&quot;/);
 	assert.match(text, /<quote>\na &lt; b\n<\/quote>/);
 	assert.equal(text.match(/<\/review-comments>/g)?.length, 1);
+});
+
+it("refuses a reply in a thread that is still a draft, so no one answers words not yet sent", async () => {
+	const ann = await k.person("Ann");
+	const bob = await k.person("Bob");
+	const review = await makeAs(ann, "o/r#7");
+	await k.role(k.pi, review, { kind: "person", person: bob.person }, "participant");
+	let root = "";
+	await k.holding(ann, k.pi, review, async (ref, ctx) => {
+		await ref.load!(ctx);
+		root = await ref.comment!({ anchor: { path: "x.go", side: "new", line: 11 }, body: "First" }, ctx);
+	});
+	await k.holding(bob, k.pi, review, async (ref, ctx) => {
+		await assert.rejects(() => ref.reply!({ thread: root, body: "x" }, ctx), /draft/);
+	});
 });

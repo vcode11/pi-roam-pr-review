@@ -72,7 +72,7 @@ function replyTool() {
 			review: ReviewId,
 			comment: opt(str({ min: 1, max: 40 })),
 			thread: opt(str({ min: 1, max: 40 })),
-			body: str({ min: 1, max: 8000 }),
+			body: str({ min: 1, max: 4000 }),
 		}),
 		structuredOutputSchema: obj({ id: str(), thread: str() }),
 		execute: async ({ review, comment, thread, body }, _api, context) =>
