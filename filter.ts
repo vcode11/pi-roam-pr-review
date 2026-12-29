@@ -2,6 +2,9 @@
 // assets are hidden; a person shows any of them from the review. Pure: every facet and the tests import it.
 
 import type { FileDiff } from "./diff.ts";
+import { compileGlob, type Glob, globMatches, matchGlob } from "./glob.ts";
+
+export { globMatches };
 
 /** Why a file is hidden. */
 export type HiddenReason = "test" | "lockfile" | "generated" | "asset" | "rule";
@@ -31,9 +34,11 @@ const TEST_PATH = new RegExp(
 	].join("|"),
 );
 
-// Go test helper packages such as `httptest`, without words that only end in "test".
+// Go test helper packages such as `httptest`, without English words that end in "test". A project adds keep rules
+// for its own names.
 const TEST_PACKAGE = /^[a-z0-9_]+test$/;
-const NOT_TEST_PACKAGE = /(pen|at|dev|load)test$|^(la|con|pro|go|lib|pyunit)test$/;
+const NOT_TEST_PACKAGE =
+	/^(latest|contest|protest|attest|detest|greatest|fastest|shortest|smartest|softest|hottest|strictest|slightest)$/;
 
 const LOCKFILE = new RegExp(
 	[
@@ -74,29 +79,52 @@ export function hiddenReason(file: FileDiff, rules: FilterRules, attributes: Att
 	return undefined;
 }
 
-/** The `linguist-generated` rules of a repository's root `.gitattributes`, the last match winning as in git. */
+/** At most this many `linguist-generated` rules are read from a `.gitattributes`. */
+const ATTRIBUTE_RULES_MAX = 2000;
+
+/** The matching work one review's `.gitattributes` may cost (path characters times pattern steps). */
+const ATTRIBUTE_WORK_MAX = 50_000_000;
+
+/**
+ * The `linguist-generated` rules of a repository's root `.gitattributes`, the last match winning as in git. Invalid
+ * patterns are skipped. Past `ATTRIBUTE_WORK_MAX` the rules stop applying (`exhausted`): files are then shown.
+ */
 export class Attributes {
-	readonly #rules: readonly { readonly pattern: RegExp; readonly generated: boolean }[];
+	readonly #rules: readonly { readonly glob: Glob; readonly generated: boolean }[];
+	#work = 0;
+	#exhausted = false;
 
 	constructor(text: string) {
-		const rules: { pattern: RegExp; generated: boolean }[] = [];
+		const rules: { glob: Glob; generated: boolean }[] = [];
 		for (const line of text.split("\n")) {
-			const fields = line.trim().split(/\s+/);
-			const [pattern, ...attrs] = fields;
+			if (rules.length >= ATTRIBUTE_RULES_MAX) break;
+			const [pattern, ...attrs] = line.trim().split(/\s+/);
 			if (pattern === undefined || attrs.length === 0) continue;
 			if (pattern.startsWith("#") || pattern.startsWith("[attr]") || pattern.startsWith('"')) continue;
 			for (const attr of attrs) {
 				const generated = GENERATED_ON.has(attr) ? true : GENERATED_OFF.has(attr) ? false : undefined;
-				if (generated !== undefined) rules.push({ pattern: attributePattern(pattern), generated });
+				if (generated === undefined) continue;
+				const glob = compileGlob(pattern);
+				if (glob !== undefined) rules.push({ glob, generated });
 			}
 		}
 		this.#rules = rules;
 	}
 
+	/** Whether the rules stopped applying because matching cost too much. */
+	get exhausted(): boolean {
+		return this.#exhausted;
+	}
+
 	generated(path: string): boolean {
 		for (let i = this.#rules.length - 1; i >= 0; i--) {
 			const rule = this.#rules[i]!;
-			if (rule.pattern.test(path)) return rule.generated;
+			this.#work += (path.length + 1) * (rule.glob.steps.length + 1);
+			if (this.#work > ATTRIBUTE_WORK_MAX) {
+				this.#exhausted = true;
+				return false;
+			}
+			if (matchGlob(rule.glob, path)) return rule.generated;
 		}
 		return false;
 	}
@@ -104,41 +132,3 @@ export class Attributes {
 
 const GENERATED_ON = new Set(["linguist-generated", "linguist-generated=true"]);
 const GENERATED_OFF = new Set(["-linguist-generated", "!linguist-generated", "linguist-generated=false"]);
-
-/** A gitattributes pattern (gitignore rules without directory matches) as a regular expression on a path. */
-function attributePattern(pattern: string): RegExp {
-	const anchored = pattern.replace(/\/$/, "").includes("/");
-	return new RegExp(`${anchored ? "^" : "(^|/)"}${globSource(pattern.replace(/^\//, ""))}$`);
-}
-
-/** Whether glob `glob` (`*`, `**`, `?`, `[...]`; a pattern without `/` matches in any folder) matches `path`. */
-export function globMatches(glob: string, path: string): boolean {
-	return attributePattern(glob).test(path);
-}
-
-function globSource(p: string): string {
-	let out = "";
-	for (let i = 0; i < p.length; i++) {
-		const c = p[i]!;
-		if (p.startsWith("**/", i)) {
-			out += "(.*/)?";
-			i += 2;
-		} else if (p.startsWith("/**", i) && i + 3 === p.length) {
-			out += "/.*";
-			i += 2;
-		} else if (p.startsWith("**", i)) {
-			out += ".*";
-			i++;
-		} else if (c === "*") out += "[^/]*";
-		else if (c === "?") out += "[^/]";
-		else if (c === "[") {
-			const end = p.indexOf("]", i + 1);
-			if (end > i + 1) {
-				const cls = p.slice(i + 1, end);
-				out += `[${cls.startsWith("!") ? `^${cls.slice(1)}` : cls}]`;
-				i = end;
-			} else out += "\\[";
-		} else out += c.replace(/[.+^${}()|\\]/g, "\\$&");
-	}
-	return out;
-}

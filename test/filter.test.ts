@@ -4,20 +4,20 @@ import { it } from "node:test";
 import { parseDiff } from "../diff.ts";
 import { Attributes, DEFAULT_RULES, globMatches, hiddenReason } from "../filter.ts";
 
-const SAMPLE = `diff --git a/go/api/handler.go b/go/api/handler.go
+const SAMPLE = `diff --git a/src/api/handler.go b/src/api/handler.go
 index 111..222 100644
---- a/go/api/handler.go
-+++ b/go/api/handler.go
+--- a/src/api/handler.go
++++ b/src/api/handler.go
 @@ -10,3 +10,4 @@ func Handle() {
  	a := 1
 -	b := 2
 +	b := 3
 +	c := 4
  	return
-diff --git a/go/api/handler_test.go b/go/api/handler_test.go
+diff --git a/src/api/handler_test.go b/src/api/handler_test.go
 index 333..444 100644
---- a/go/api/handler_test.go
-+++ b/go/api/handler_test.go
+--- a/src/api/handler_test.go
++++ b/src/api/handler_test.go
 @@ -1 +1 @@
 -old
 +new
@@ -53,8 +53,8 @@ it("parses every file shape with its paths, status, counts and its own text", ()
 	assert.deepEqual(
 		files.map((f) => [f.path, f.previous, f.status, f.additions, f.deletions, f.binary]),
 		[
-			["go/api/handler.go", undefined, "modified", 2, 1, false],
-			["go/api/handler_test.go", undefined, "modified", 1, 1, false],
+			["src/api/handler.go", undefined, "modified", 2, 1, false],
+			["src/api/handler_test.go", undefined, "modified", 1, 1, false],
 			["new name.go", "old name.go", "renamed", 0, 0, false],
 			["web/logo.png", undefined, "added", 0, 0, true],
 			["gone.go", undefined, "deleted", 0, 2, false],
@@ -76,53 +76,50 @@ it("hides tests, assets and lockfiles, and keeps the core", () => {
 
 it("hides test and generated paths across languages but keeps their lookalikes", () => {
 	const hidden = [
-		"data/lovmesh/crates/lovmesh-sql/src/parser_tests.rs",
-		"bazel/thermos/thermosd/src/tests.rs",
-		"crates/bundlewal/tests/replay.rs",
-		"bazel/stateful/drydock/src/test_support.rs",
-		"bazel/crates/x/src/writer_test_support.rs",
-		"tools/pr/derived.test.mjs",
-		"tools/pr/x.spec.mts",
-		"go/lovbox/scripts/run.test.sh",
-		"bazel/rules/foo_test.sh",
-		"bazel/rules/foo_test.bzl",
-		"infra/spacelift/policies/stack_test.rego",
-		"python/billing_accounting/test_ledger.py",
-		"python/billing_accounting/conftest.py",
-		"lovmesh/lovable/tests/assert_x.sql",
-		"tools/pr/classification/testSupport.ts",
-		"tools/pr/classification/testFixtures.ts",
-		"go/api/pkg/foo/test_helpers.go",
-		"tools/pr/fixtures/pr.json",
-		"go/api/pkg/eventpolicy/eventpolicytest/fakes.go",
-		"go/api/pkg/billing/scenariotest/run.go",
-		"go/api/pkg/agentbrowser/fakes/fakes.go",
+		"crates/parser/src/parser_tests.rs",
+		"crates/server/src/tests.rs",
+		"crates/store/tests/replay.rs",
+		"crates/store/src/test_support.rs",
+		"crates/x/src/writer_test_support.rs",
+		"tools/derived.test.mjs",
+		"tools/x.spec.mts",
+		"scripts/run.test.sh",
+		"rules/foo_test.sh",
+		"rules/foo_test.bzl",
+		"policies/stack_test.rego",
+		"python/ledger/test_ledger.py",
+		"python/ledger/conftest.py",
+		"models/tests/assert_x.sql",
+		"tools/classification/testSupport.ts",
+		"tools/classification/testFixtures.ts",
+		"pkg/foo/test_helpers.go",
+		"tools/fixtures/pr.json",
+		"pkg/events/eventstest/fakes.go",
+		"pkg/billing/scenariotest/run.go",
+		"pkg/browser/fakes/fakes.go",
 		"web/vitest.config.ts",
-		"npm-packages/identity/tsconfig.test.json",
-		"x/aip-sdk/go/codegen/testdata/out.gen.go.golden",
-		"go/proto/lovable/v1/v1connect/api.connect.go",
-		"infra/terraform/.terraform.lock.hcl",
+		"packages/identity/tsconfig.test.json",
+		"codegen/testdata/out.gen.go.golden",
+		"proto/acme/v1/v1connect/api.connect.go",
+		"infra/.terraform.lock.hcl",
 		"bun.lockb",
 		"web/public/font.woff2",
 		"packages/x/src/api_pb.d.ts",
 		"go.work.sum",
 	];
 	const kept = [
-		"go/api/pkg/pentest/agent.go",
-		"go/api/pkg/api/aikidopentest/client.go",
-		"bazel/stateful/sessionattest/verify.go",
-		"go/cli/internal/commands/devtest/run.go",
-		"bazel/tools/gotest/main.go",
-		"infra/enterprise/loadtest/k6/script.js",
-		"go/api/pkg/latest/latest.go",
-		"web/src/routes/pulse/testing/index.tsx",
-		"go/api/pkg/eval/fixture/field.go",
-		"go/api/pkg/buildrun/execution_spec.go",
-		"go/api/pkg/buildrun/checks_tests.go",
-		"infra/k8s/base/general/fabric/service-smoke-test.yaml",
-		"infra/buildkite/lib/lane-tests.ts",
-		"go/api/pkg/integrationmock/mock.go",
-		"go/api/handler.go",
+		"pkg/latest/latest.go",
+		"pkg/contest/rules.go",
+		"pkg/protest/rally.go",
+		"pkg/attest/verify.go",
+		"web/src/routes/testing/index.tsx",
+		"pkg/eval/fixture/field.go",
+		"pkg/build/execution_spec.go",
+		"pkg/build/checks_tests.go",
+		"k8s/service-smoke-test.yaml",
+		"ci/lane-tests.ts",
+		"pkg/integrationmock/mock.go",
+		"src/api/handler.go",
 	];
 	const reason = (path: string) => hiddenReason(fileAt(path), DEFAULT_RULES, NO_ATTRIBUTES);
 	for (const path of hidden) assert.notEqual(reason(path), undefined, `${path}: shown, want hidden`);
@@ -130,12 +127,12 @@ it("hides test and generated paths across languages but keeps their lookalikes",
 });
 
 it("hides a file with a generated marker near its top only", () => {
-	const files = parseDiff(`diff --git a/bazel/otelcol/main.go b/bazel/otelcol/main.go
+	const files = parseDiff(`diff --git a/cmd/collector/main.go b/cmd/collector/main.go
 new file mode 100644
 --- /dev/null
-+++ b/bazel/otelcol/main.go
++++ b/cmd/collector/main.go
 @@ -0,0 +1,3 @@
-+// Code generated by "go.opentelemetry.io/collector/cmd/builder". DO NOT EDIT.
++// Code generated by "builder". DO NOT EDIT.
 +
 +package main
 diff --git a/uv.txt b/uv.txt
@@ -145,9 +142,9 @@ deleted file mode 100644
 @@ -1,2 +0,0 @@
 -# This file was autogenerated by uv via the following command:
 -x==1
-diff --git a/go/analyzer.go b/go/analyzer.go
---- a/go/analyzer.go
-+++ b/go/analyzer.go
+diff --git a/src/analyzer.go b/src/analyzer.go
+--- a/src/analyzer.go
++++ b/src/analyzer.go
 @@ -40,2 +40,3 @@ func run() {
  	x := 1
 +	const header = "// Code generated by gowrap. DO NOT EDIT."
@@ -164,21 +161,21 @@ it("follows git's pattern rules and the last match in .gitattributes", () => {
 *.cached linguist-generated=true
 go/proto/**/*.go linguist-generated=true merge=protobuf-gen -diff
 go/proto/deps.go -linguist-generated !merge diff=golang
-templates/slides/vendor/generated/** linguist-generated=true
-templates/slides/vendor/generated/manifest.json linguist-generated=false
-workers/*/src/gen/*.ts linguist-generated=true
+site/vendor/generated/** linguist-generated=true
+site/vendor/generated/manifest.json linguist-generated=false
+services/*/src/gen/*.ts linguist-generated=true
 /root-only.txt linguist-generated
 go/**/wire.gen.go linguist-generated=true
 *.md text eol=lf
 `);
 	const cases: Record<string, boolean> = {
 		"llm/a/b.cached": true,
-		"go/proto/lovable/v1/api.pb.go": true,
+		"go/proto/acme/v1/api.pb.go": true,
 		"go/proto/deps.go": false,
-		"templates/slides/vendor/generated/a/b.js": true,
-		"templates/slides/vendor/generated/manifest.json": false,
-		"workers/proxy/src/gen/x.ts": true,
-		"workers/proxy/src/gen/sub/x.ts": false,
+		"site/vendor/generated/a/b.js": true,
+		"site/vendor/generated/manifest.json": false,
+		"services/proxy/src/gen/x.ts": true,
+		"services/proxy/src/gen/sub/x.ts": false,
 		"root-only.txt": true,
 		"sub/root-only.txt": false,
 		"go/wire.gen.go": true,
@@ -195,7 +192,7 @@ it("lets keep rules win over hide rules and every default", () => {
 		keep: ["docs/keep.md", "web/vitest.config.ts"],
 		tests: "hide" as const,
 	};
-	assert.equal(hiddenReason(fileAt("go/api/BUILD.bazel"), rules, NO_ATTRIBUTES), "rule");
+	assert.equal(hiddenReason(fileAt("src/api/BUILD.bazel"), rules, NO_ATTRIBUTES), "rule");
 	assert.equal(hiddenReason(fileAt("docs/a/b.md"), rules, NO_ATTRIBUTES), "rule");
 	assert.equal(hiddenReason(fileAt("docs/keep.md"), rules, NO_ATTRIBUTES), undefined);
 	assert.equal(hiddenReason(fileAt("web/vitest.config.ts"), rules, NO_ATTRIBUTES), undefined);
@@ -227,4 +224,70 @@ rename to "new\tname"
 	assert.equal(files[0]!.binary, true);
 	assert.equal(files[1]!.path, "new\tname");
 	assert.equal(files[1]!.previous, "old\tname");
+});
+
+it("matches adversarial .gitattributes patterns in linear time instead of freezing the worker", () => {
+	const pattern = `${"*a".repeat(12)}*b`;
+	const attributes = new Attributes(`${pattern} linguist-generated\n`);
+	const started = performance.now();
+	for (let i = 0; i < 100; i++) assert.equal(attributes.generated("a".repeat(40)), false);
+	assert.ok(performance.now() - started < 1000, "matching took more than a second");
+	assert.equal(globMatches(`${"*a".repeat(30)}*b`, "a".repeat(4000)), false);
+});
+
+it("skips invalid .gitattributes and rule patterns instead of failing the open", () => {
+	const attributes = new Attributes("[z-a] linguist-generated\n*.gen.txt linguist-generated\n");
+	assert.equal(attributes.generated("z"), false);
+	assert.equal(attributes.generated("x.gen.txt"), true);
+	const rules = { hide: ["[z-a]", "**/BUILD"], keep: ["[9-0]"], tests: "hide" as const };
+	assert.equal(hiddenReason(fileAt("a/BUILD"), rules, NO_ATTRIBUTES), "rule");
+});
+
+it("follows gitignore glob semantics for *, ?, **, classes and anchoring", () => {
+	const cases: [string, string, boolean][] = [
+		["*.md", "a/b/c.md", true],
+		["/root.md", "root.md", true],
+		["/root.md", "a/root.md", false],
+		["a/*.md", "a/x.md", true],
+		["a/*.md", "a/b/x.md", false],
+		["a/**/x.md", "a/x.md", true],
+		["a/**/x.md", "a/b/c/x.md", true],
+		["a/**", "a/b/c", true],
+		["**/b", "a/b", true],
+		["**/b", "b", true],
+		["f?o", "foo", true],
+		["f?o", "f/o", false],
+		["[a-c]x", "bx", true],
+		["[!a-c]x", "bx", false],
+		["[!a-c]x", "dx", true],
+		["\\*x", "*x", true],
+		["\\*x", "ax", false],
+		["[unclosed", "[unclosed", true],
+	];
+	for (const [glob, path, want] of cases) assert.equal(globMatches(glob, path), want, `${glob} on ${path}`);
+});
+
+it("parses mode-only changes, copies and missing final newlines without counting them as lines", () => {
+	const files = parseDiff(`diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/a.txt b/b.txt
+similarity index 90%
+copy from a.txt
+copy to b.txt
+--- a/a.txt
++++ b/b.txt
+@@ -1 +1 @@
+-old
+\\ No newline at end of file
++new
+\\ No newline at end of file
+`);
+	assert.deepEqual(
+		files.map((f) => [f.path, f.previous, f.status, f.additions, f.deletions]),
+		[
+			["run.sh", undefined, "modified", 0, 0],
+			["b.txt", "a.txt", "copied", 1, 1],
+		],
+	);
 });
