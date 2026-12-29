@@ -2,7 +2,11 @@
 // checkout of the repository (any size, at pinned commits), or with `gh` when the folder is no such checkout. Runs
 // programs directly, never a shell, through the `Run` it is given.
 
+import { FILES_MAX } from "./contract.ts";
 import { type FileDiff, parseDiff } from "./diff.ts";
+
+/** GitHub's files API lists at most this many files of a PR. */
+const GITHUB_FILES_MAX = 3000;
 
 /** What a program answered: its exit code, stdout (cut at the run's bound: `cut`) and the start of its stderr. */
 export type RunOutput = {
@@ -89,8 +93,10 @@ export async function readPullRequest(run: Run, ref: string): Promise<PullReques
 	};
 	if (!SHA.test(base.baseSha) || !SHA.test(base.headSha))
 		throw new Error("gh answered no base or head commit for the PR.");
-	if (await isCheckoutOf(run, prRepo)) {
-		const read = await readWithGit(run, base);
+	const git = await hardenedGit(run);
+	const remote = await remoteOf(git, prRepo);
+	if (remote !== undefined) {
+		const read = await readWithGit(git, remote, base);
 		if (read !== undefined) return read;
 	}
 	return readWithGitHub(run, base, meta.changedFiles);
@@ -116,62 +122,120 @@ function repoOfUrl(url: string): string {
 	return m[1]!;
 }
 
-/** Whether the folder is in a checkout whose `origin` is repository `repo`. */
-async function isCheckoutOf(run: Run, repo: string): Promise<boolean> {
-	const remote = await run(["git", "remote", "get-url", "origin"], { limit: 4096, timeoutMs: QUICK_MS });
-	if (remote.exitCode !== 0) return false;
-	const m = /github\.com[:/]([^/]+\/[^/\s]+?)(\.git)?\s*$/.exec(remote.stdout);
-	return m !== undefined && m !== null && m[1]!.toLowerCase() === repo.toLowerCase();
+/** The remote of the folder's checkout that is repository `repo` on GitHub (a fork's `upstream` too); none: no checkout. */
+async function remoteOf(git: Git, repo: string): Promise<string | undefined> {
+	const remotes = await git(["remote", "-v"]);
+	if (remotes.exitCode !== 0) return undefined;
+	for (const line of remotes.stdout.split("\n")) {
+		const m = /^(\S+)\s+\S*github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?\s+\(fetch\)$/.exec(line.trim());
+		if (m && m[2]!.toLowerCase() === repo.toLowerCase()) return m[1];
+	}
+	return undefined;
 }
 
 type Base = Omit<PullRequest, "mergeBase">;
 
-/** The diff from a local checkout; none when the commits cannot be fetched there. */
-async function readWithGit(run: Run, pr: Base): Promise<PullRequestRead | undefined> {
-	const git = (args: readonly string[], limit = SMALL, timeoutMs = QUICK_MS) =>
-		run(
-			[
-				"git",
-				"-c",
-				"core.fsmonitor=false",
-				"-c",
-				"core.quotepath=false",
-				"-c",
-				"diff.noprefix=false",
-				"-c",
-				"diff.mnemonicprefix=false",
-				"--no-optional-locks",
-				...args,
-			],
-			{ limit, timeoutMs },
-		);
+type Git = (args: readonly string[], limit?: number, timeoutMs?: number) => Promise<RunOutput>;
+
+/**
+ * Options every git command runs with: no optional locks, literal pathspecs, no pager, colour, external diff or fsmonitor,
+ * fixed path prefixes, no prompt for credentials (ssh in batch mode). As Pi Roam's `plugins/git/git-run.ts`.
+ */
+const GIT_OPTIONS = [
+	"--no-optional-locks",
+	"--literal-pathspecs",
+	"-c",
+	"core.fsmonitor=false",
+	"-c",
+	"core.quotepath=false",
+	"-c",
+	"core.pager=cat",
+	"-c",
+	"diff.external=",
+	"-c",
+	"diff.noprefix=false",
+	"-c",
+	"diff.mnemonicprefix=false",
+	"-c",
+	"diff.relative=false",
+	"-c",
+	"color.ui=false",
+	"-c",
+	"core.sshCommand=ssh -o BatchMode=yes",
+	"-c",
+	"credential.interactive=false",
+];
+
+/** Git in the folder, hardened (`GIT_OPTIONS`), with every filter driver the configuration names turned off. */
+async function hardenedGit(run: Run): Promise<Git> {
+	const raw = (args: readonly string[], limit = SMALL, timeoutMs = QUICK_MS) =>
+		run(["git", ...GIT_OPTIONS, ...args], { limit, timeoutMs });
+	const config = await raw(["config", "--name-only", "--get-regexp", "^filter\\."], 64 * 1024);
+	const drivers = new Set<string>();
+	for (const line of config.stdout.split("\n")) {
+		const name = /^filter\.(.+)\.[^.]+$/.exec(line.trim())?.[1];
+		if (name !== undefined) drivers.add(name);
+	}
+	const filters = [...drivers].flatMap((name) => [
+		"-c",
+		`filter.${name}.clean=`,
+		"-c",
+		`filter.${name}.smudge=`,
+		"-c",
+		`filter.${name}.process=`,
+		"-c",
+		`filter.${name}.required=false`,
+	]);
+	return (args, limit, timeoutMs) => raw([...filters, ...args], limit, timeoutMs);
+}
+
+/** The diff from a checkout with remote `remote` for the PR's repository; none when the commits can't be fetched. */
+async function readWithGit(git: Git, remote: string, pr: Base): Promise<PullRequestRead | undefined> {
 	const has = async (sha: string) => (await git(["cat-file", "-e", `${sha}^{commit}`])).exitCode === 0;
-	if (!(await has(pr.headSha)))
-		await git(["fetch", "--no-tags", "--quiet", "origin", `pull/${pr.number}/head`], SMALL, FETCH_MS);
-	if (!(await has(pr.baseSha))) await git(["fetch", "--no-tags", "--quiet", "origin", pr.baseRef], SMALL, FETCH_MS);
+	const fetch = (refspec: string) => git(["fetch", "--no-tags", "--quiet", "--", remote, refspec], SMALL, FETCH_MS);
+	if (!(await has(pr.headSha))) await fetch(`refs/pull/${pr.number}/head`);
+	if (!(await has(pr.headSha))) await fetch(pr.headSha);
+	if (!(await has(pr.baseSha))) await fetch(pr.baseSha);
+	if (!(await has(pr.baseSha))) await fetch(`refs/heads/${pr.baseRef}`);
 	if (!(await has(pr.headSha)) || !(await has(pr.baseSha))) return undefined;
 	const mergeBase = (await git(["merge-base", pr.baseSha, pr.headSha])).stdout.trim();
 	if (!SHA.test(mergeBase)) return undefined;
 	const diff = await git(
-		["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", mergeBase, pr.headSha],
+		[
+			"diff",
+			"--no-color",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--no-relative",
+			"--src-prefix=a/",
+			"--dst-prefix=b/",
+			"--find-renames",
+			mergeBase,
+			pr.headSha,
+		],
 		DIFF_MAX,
 		FETCH_MS,
 	);
 	if (diff.exitCode !== 0) throw new Error(`git diff failed: ${diff.stderr.trim()}`);
 	if (diff.cut) throw new Error("The PR's diff is larger than 64 MiB.");
+	const files = parseDiff(diff.stdout);
+	if (files.length > FILES_MAX)
+		throw new Error(`The PR changes ${files.length} files; a review holds at most ${FILES_MAX}.`);
 	const attributes = await git(["show", `${pr.headSha}:.gitattributes`]);
 	return {
 		pr: { ...pr, mergeBase },
-		files: parseDiff(diff.stdout),
-		attributes: attributes.exitCode === 0 ? attributes.stdout : "",
+		files,
+		attributes: attributes.exitCode === 0 && !attributes.cut ? attributes.stdout : "",
 		source: "git",
 	};
 }
 
 /** The diff from GitHub, with GitHub's limits on its size. */
 async function readWithGitHub(run: Run, pr: Base, expectedFiles: number): Promise<PullRequestRead> {
-	if (!Number.isInteger(expectedFiles) || expectedFiles > 3000)
-		throw new Error("GitHub's files API is limited to 3000 files. Use a checkout for this PR.");
+	if (!Number.isInteger(expectedFiles) || expectedFiles > GITHUB_FILES_MAX)
+		throw new Error(
+			`The PR changes ${expectedFiles} files; GitHub's files API lists at most ${GITHUB_FILES_MAX}. Open it from a checkout of ${pr.repo} (the folder argument).`,
+		);
 	const compare = await must(
 		run,
 		["gh", "api", `repos/${pr.repo}/compare/${pr.baseSha}...${pr.headSha}`, "--jq", ".merge_base_commit.sha"],
@@ -245,8 +309,23 @@ function githubFile(file: GitHubFile): FileDiff {
 				? file.status
 				: "modified";
 	const old = file.previous_filename ?? file.filename;
-	const patch = `diff --git ${JSON.stringify(`a/${old}`)} ${JSON.stringify(`b/${file.filename}`)}\n--- ${status === "added" ? "/dev/null" : JSON.stringify(`a/${old}`)}\n+++ ${status === "deleted" ? "/dev/null" : JSON.stringify(`b/${file.filename}`)}\n${file.patch ?? ""}\n`;
-	const parsed = parseDiff(patch)[0]!;
+	const lines = [`diff --git ${gitQuote(`a/${old}`)} ${gitQuote(`b/${file.filename}`)}`];
+	if (status === "renamed" || status === "copied") {
+		const verb = status === "renamed" ? "rename" : "copy";
+		lines.push(`${verb} from ${gitQuote(old)}`, `${verb} to ${gitQuote(file.filename)}`);
+	}
+	if (file.patch !== undefined && file.patch !== "") {
+		lines.push(
+			`--- ${status === "added" ? "/dev/null" : gitQuote(`a/${old}`)}`,
+			`+++ ${status === "deleted" ? "/dev/null" : gitQuote(`b/${file.filename}`)}`,
+			file.patch,
+		);
+	}
+	const parsed = parseDiff(`${lines.join("\n")}\n`)[0]!;
+	const changed = file.additions + file.deletions > 0;
+	// GitHub leaves out the patch of a large or binary file and cuts a long one: neither is said, only seen in the counts.
+	const cut =
+		file.patch === undefined ? changed : parsed.additions !== file.additions || parsed.deletions !== file.deletions;
 	return {
 		...parsed,
 		path: file.filename,
@@ -254,8 +333,23 @@ function githubFile(file: GitHubFile): FileDiff {
 		status,
 		additions: file.additions,
 		deletions: file.deletions,
-		patchCut: file.patch === undefined || parsed.additions !== file.additions || parsed.deletions !== file.deletions,
+		patchCut: cut,
 	};
+}
+
+/** `path` as git writes it in a diff's headers (`core.quotepath=false`): quoted with C escapes only when it must be. */
+export function gitQuote(path: string): string {
+	const named: Record<string, string> = { '"': '\\"', "\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r" };
+	let body = "";
+	let quoted = false;
+	for (const c of path) {
+		const code = c.charCodeAt(0);
+		if (c === '"' || c === "\\" || code < 0x20 || code === 0x7f) {
+			quoted = true;
+			body += named[c] ?? `\\${code.toString(8).padStart(3, "0")}`;
+		} else body += c;
+	}
+	return quoted ? `"${body}"` : path;
 }
 
 async function must(run: Run, argv: readonly string[], limit: number, timeoutMs: number): Promise<RunOutput> {

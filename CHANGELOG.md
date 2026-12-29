@@ -7,3 +7,4 @@
 - Store pinned snapshots and reuse a ready review of the same PR head.
 - Hide tests, lockfiles, generated files and assets, with a reason for each file.
 - Show a minimal file list beside chat.
+- Differences from `pr`'s filter: `BUILD.bazel` files are no longer hidden by default (add a hide rule); generated-code markers match without case; binary files are hidden as assets; project-specific not-a-test folder names are gone (add keep rules).

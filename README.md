@@ -8,15 +8,19 @@ Install this folder as a Pi Roam plugin. The session's machine needs `git` and a
 
 The agent tools are in `pr__reviews__review`:
 
-- `open({ pr })`: read a PR URL, `owner/repo#number`, or a number in the current repository. Reuse a ready review of the same PR head in the target place.
+- `open({ pr, folder? })`: read a PR URL, `owner/repo#number`, or a number in the current repository. `folder` is a checkout on the same machine to read from; by default the conversation's folder. Reuse a ready review of the same PR head in the target place.
 - `files({ review })`: read the stored file list and hidden reasons.
 - `patch({ review, path })`: read one stored patch, including hidden files.
 
 After `open`, call `pi__things__workspace__open({ thing: review })` to show the review beside chat. The current view shows file names and counts. The diff view, walkthrough, marks, configuration and comments are later build steps.
 
-In a matching checkout, the plugin fetches missing commits and reads the merge-base-to-head diff. It does not check out a branch or change working files. Elsewhere, it uses GitHub's files API. It checks the PR's commits again after reading the files and refuses a changed PR.
+A checkout matches when any of its remotes is the PR's repository on GitHub (for a fork, usually `upstream`). The plugin fetches missing commits from that remote by commit or full ref and reads the merge-base-to-head diff. It does not check out a branch or change working files. Git runs without the system configuration, prompts, filters, external diff programs or user diff settings that change the output. Elsewhere, the plugin uses GitHub's files API. It checks the PR's commits again after reading the files and refuses a changed PR.
 
-GitHub limits its file list to 3,000 files. An unavailable or incomplete API patch has `cut: true`; this does not prove that the file is binary. Commands have time and output limits. Each stored patch is limited to 1,048,576 characters. Reviews remain readable without the checkout. Ready snapshots cannot change.
+Limits: 10,000 files from a checkout, 3,000 from GitHub's API, 1,048,576 characters per stored patch and 64 MiB of patches per review. GitHub leaves out the patch of a large or binary file and does not say which; a missing patch on a changed file has `cut: true`. Reviews remain readable without the checkout. Only the agent that opened a review can store its patches, and a ready review cannot change. When storing fails, the plugin removes the new review if the agents may.
+
+## The filter
+
+The default filter hides tests, lockfiles, generated files, binary files and assets. It reads `linguist-generated` from the head's root `.gitattributes`; invalid patterns are skipped. A Go package folder whose name ends in `test` (such as `httptest`) counts as a test helper, except common English words such as `latest` and `contest`. The filter cannot know every project's names: a project that has such a folder that is not a test helper adds a keep rule. Keep and hide rules come with the configuration file in a later version.
 
 ## Develop
 
