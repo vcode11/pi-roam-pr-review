@@ -244,34 +244,42 @@ export function serveReviews(
 							"args",
 							"Only who made this review loads it: the make chose what to read, and their right to the machine reads it.",
 						);
-					let pending = loading.get(thing);
-					if (pending === undefined) {
-						pending = loadReview(
-							{
-								thing,
-								workspace,
-								caller,
-								self,
-								input: request.value.value,
-								store,
-								...(deps.read === undefined ? {} : { read: deps.read }),
-								...(machines === undefined ? {} : { machines }),
-								status: async (next, at) => {
-									await status.update(() => next, at);
+					// A load cancelled with its caller (a page closed) leaves the review loading; a joiner then starts its own.
+					for (;;) {
+						let pending = loading.get(thing);
+						if (pending === undefined) {
+							pending = loadReview(
+								{
+									thing,
+									workspace,
+									caller,
+									self,
+									input: request.value.value,
+									store,
+									...(deps.read === undefined ? {} : { read: deps.read }),
+									...(machines === undefined ? {} : { machines }),
+									status: async (next, at) => {
+										await status.update(() => next, at);
+									},
+									write: async ({ pr: read, files: list, source: from }, at) => {
+										paths = undefined;
+										await pr.update(() => read, at);
+										await files.update(() => list, at);
+										await source.update(() => from, at);
+										await ready.update(() => true, at);
+									},
 								},
-								write: async ({ pr: read, files: list, source: from }, at) => {
-									paths = undefined;
-									await pr.update(() => read, at);
-									await files.update(() => list, at);
-									await source.update(() => from, at);
-									await ready.update(() => true, at);
-								},
-							},
-							ctx,
-						).finally(() => loading.delete(thing));
-						loading.set(thing, pending);
+								ctx,
+							).finally(() => loading.delete(thing));
+							loading.set(thing, pending);
+						}
+						try {
+							return await pending;
+						} catch (error) {
+							if (ctx.abortSignal?.aborted) throw error;
+							if (loading.get(thing) === pending) loading.delete(thing);
+						}
 					}
-					return pending;
 				},
 				patch: async ({ path }, ctx) => {
 					if (!has(path)) throw invalid("args", `The review has no file ${path}.`);
@@ -279,7 +287,7 @@ export function serveReviews(
 				},
 			};
 		},
-		/** A new review keeps what to read; its first holder with Write loads it (`load`). */
+		/** A new review keeps what to read and who made it: only its maker loads it (`load`). */
 		making: async ({ thing, input, by }, ctx) => {
 			await Request.start(thing, input, ctx);
 			const key =
@@ -293,7 +301,7 @@ export function serveReviews(
 		},
 		/** Its patches go with it. The things layer may run this again; `clear` is safe to repeat. */
 		deleted: async (thing, ctx) => {
-			await (await ctx.get(PatchesStore, {})).clear({ review: thing }, ctx);
+			await (await ctx.get(PatchesStore, {})).forget({ review: thing }, ctx);
 		},
 	});
 }

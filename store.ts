@@ -15,6 +15,7 @@ import {
 	opt,
 	type PiRoamPrincipal,
 	str,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import {
 	PATCHES_MAX,
@@ -45,13 +46,18 @@ export const PatchesStore = reviewsPlugin.local("patches", {
 		 * person write nothing; past `VIEWS_MAX` people the least recent goes.
 		 */
 		report: method(obj({ review: ReviewId, key: str(), entry: PersonViewSchema })),
-		/** Removes review `review`'s patches and its place in the head index. Safe to repeat. */
+		/** Removes review `review`'s patches (before a load stores them again). Safe to repeat. */
 		clear: method(obj({ review: ReviewId })),
+		/** Removes everything kept of review `review`: patches, its head, its live views. Safe to repeat. */
+		forget: method(obj({ review: ReviewId })),
 		/**
 		 * Gives review `review` the PR head `head` in `workspace`; answers the review that has it already (none: it is
 		 * `review`'s now). One review per PR head per place.
 		 */
-		claimHead: method(obj({ workspace: str(), head: str(), review: ReviewId }), obj({ of: opt(ReviewId) })),
+		claimHead: method(
+			obj({ workspace: str<WorkspaceId>(), head: str(), review: ReviewId }),
+			obj({ of: opt(ReviewId) }),
+		),
 	},
 });
 
@@ -78,7 +84,7 @@ const Patches = reviewsPlugin.table("patches", {
 /** Which review holds each PR head (`owner/repo#n@sha`, lower case) in each place. */
 const Heads = reviewsPlugin.table("heads", {
 	version: 1,
-	columns: { workspace: str(), head: str(), review: ReviewId },
+	columns: { workspace: str<WorkspaceId>(), head: str(), review: ReviewId },
 	key: ["workspace", "head"],
 });
 
@@ -134,9 +140,17 @@ export function servePatches(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					tx.deleteWhere(patches, (row) => eq(row.review, review));
 					tx.delete(totals, { review });
-					tx.deleteWhere(heads, (row) => eq(row.review, review));
 					return null;
 				}, ctx),
+			forget: async ({ review }, ctx) => {
+				await self.tx(async (tx) => {
+					tx.deleteWhere(patches, (row) => eq(row.review, review));
+					tx.delete(totals, { review });
+					tx.deleteWhere(heads, (row) => eq(row.review, review));
+				}, ctx);
+				await views.retire(review, ctx);
+				return null;
+			},
 			views,
 			report: async ({ review, key, entry }, ctx) => {
 				const at = `${review}\n${key}`;

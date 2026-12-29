@@ -15,7 +15,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { Gives, Things } from "@earendil-works/pi-roam/v1/server";
+import { Gives, placedFolder, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	checkMachine,
 	MachineConnections,
@@ -100,17 +100,17 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 			throw new Error(
 				`The PR's patches are ${Math.ceil(chars / 2 ** 20)} MiB in total; a review holds at most ${PATCHES_MAX / 2 ** 20} MiB.`,
 			);
-		const head = headKey(read);
-		const claimed = await store.claimHead({ workspace, head, review: thing }, ctx);
+		await target.status({ kind: "loading", step: `Storing ${files.length} files…` }, ctx);
+		await store.clear({ review: thing }, ctx);
+		for (const batch of batches) await store.add({ review: thing, patches: batch }, ctx);
+		// Claimed only once stored: a failed load holds no head, and the review a duplicate points to is ready.
+		const claimed = await store.claimHead({ workspace, head: headKey(read), review: thing }, ctx);
 		if (claimed.of !== undefined) {
+			await store.clear({ review: thing }, ctx);
 			const duplicate: StatusRecord = { kind: "duplicate", of: claimed.of, notes };
 			await target.status(duplicate, ctx);
 			return duplicate;
 		}
-		await target.status({ kind: "loading", step: `Storing ${files.length} files…` }, ctx);
-		await store.clear({ review: thing }, ctx);
-		await store.claimHead({ workspace, head, review: thing }, ctx);
-		for (const batch of batches) await store.add({ review: thing, patches: batch }, ctx);
 		await target.write(
 			{
 				pr: { ...read.pr, body: read.pr.body.slice(0, 65_536), title: read.pr.title.slice(0, 1000) },
@@ -123,6 +123,8 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 		await target.status(ready, ctx);
 		return ready;
 	} catch (error) {
+		// A cancelled load (its caller left) writes nothing: the review stays loading, and the next load starts over.
+		if (ctx.abortSignal?.aborted) throw error;
 		const failed: StatusRecord = { kind: "failed", error: words(error) };
 		await target.status(failed, ctx).catch(() => undefined);
 		return failed;
@@ -133,7 +135,11 @@ export async function loadReview(target: LoadTarget, ctx: Ctx<PiRoamPrincipal>):
 function readOnMachine(target: LoadTarget): ReadPullRequest {
 	return async (input, ctx) => {
 		const host = await reachAsCaller(target)(input.machine as MachineId | undefined, ctx);
-		const folder = input.folder ?? (await placeFolder(target.workspace, host.machine, ctx)) ?? host.home;
+		const folder = await folderOn(
+			host,
+			input.folder ?? (await placeFolder(target.workspace, host.machine, ctx)) ?? host.home,
+			ctx,
+		);
 		const run: Run = (argv, options) => capture(host.env, folder, argv, options, ctx);
 		await target.status({ kind: "loading", step: `Reading ${input.pr} with gh and git in ${folder}…` }, ctx);
 		return readPullRequest(run, input.pr);
@@ -163,6 +169,13 @@ function thisDevice(machines: Machines): MachineId | undefined {
 	const answers = machines.answers() ?? {};
 	for (const [id, entry] of Object.entries(answers)) if (entry.kind === ThisDevice.name) return id as MachineId;
 	return undefined;
+}
+
+/** `folder` as the machine places it (a full path, `~` and links resolved); refused where it can't be. */
+async function folderOn(host: MachineHost, folder: string, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
+	const placed = await placedFolder(host.env, folder, ctx);
+	if (!placed.ok) throw invalid("args", `${folder} can't be used on the machine: ${placed.error.message}`);
+	return placed.value;
 }
 
 /** The place's first folder on `machine`; none where it has none. */

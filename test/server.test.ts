@@ -246,3 +246,17 @@ it("refuses a load by anyone but the review's maker, so no one reads with anothe
 		assert.equal((await ref.load!(ctx)).kind, "ready");
 	});
 });
+
+it("holds no PR head for a failed load, so a later review of the same head loads instead of pointing at the failure", async () => {
+	const ann = await k.person("Ann");
+	const failed = await makeAs(ann, "o/r#7");
+	reads.push(() => {
+		throw new Error("network down");
+	});
+	await k.holding(ann, k.pi, failed, async (ref, ctx) => assert.equal((await ref.load!(ctx)).kind, "failed"));
+	const second = await makeAs(ann, "o/r#7");
+	await k.holding(ann, k.pi, second, async (ref, ctx) => assert.equal((await ref.load!(ctx)).kind, "ready"));
+	await k.holding(ann, k.pi, failed, async (ref, ctx) =>
+		assert.deepEqual(await ref.load!(ctx), { kind: "duplicate", of: second, notes: [] }),
+	);
+});
